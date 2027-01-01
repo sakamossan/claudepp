@@ -1,11 +1,16 @@
 import type { ErrorCode } from "./explain.js";
 import type { HerdrSendPort } from "./herdr-adapter.js";
+import type { ResolvedDestination } from "./multiplexer-port.js";
+import type { RexSendPort } from "./rex-adapter.js";
 import type { SendEvidence } from "./sender.js";
 import type { StageId } from "./stages.js";
 import { spawn } from "node:child_process";
 import { closeSync, openSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { herdrDestination } from "./herdr-multiplexer-port.js";
+import { diagnosticsReadingHint } from "./multiplexer-port.js";
+import { rexDestination } from "./rex-multiplexer-port.js";
 import {
   AgentSender,
   lastStage,
@@ -17,14 +22,15 @@ import { SELF_SEND_IDLE_TIMEOUT_MS } from "./stages.js";
 import { DEFAULT_SESSION_TIMINGS } from "./timings.js";
 
 export const SELF_SEND_WATCH_FLAG = "--watch";
-export function selfSendWatchLog(pane: string): string {
+export function selfSendWatchLog(target: string): string {
   return join(
     tmpdir(),
-    `h2cv-self-send-watch-${pane.replace(/[^A-Za-z0-9_-]/g, "_")}.log`,
+    `claudepp-self-send-watch-${target.replace(/[^A-Za-z0-9_-]/g, "_")}.log`,
   );
 }
 export type SelfSendEnv = {
-  pane: string | null;
+  herdrPaneId: string | null;
+  rexBlock: string | null;
   arm: (prompts: string[], logPath: string) => void;
 };
 const SELF_SEND_GATES = ["idle", "draft"] as const satisfies readonly StageId[];
@@ -39,6 +45,30 @@ export type SelfSendResult =
       payload: Record<string, unknown>;
       summary: string;
     };
+function selfDestination(
+  ports: {
+    herdr: HerdrSendPort;
+    rex: RexSendPort;
+  },
+  env: SelfSendEnv,
+):
+  | ResolvedDestination
+  | {
+      usage: string;
+    } {
+  const { herdrPaneId, rexBlock } = env;
+  if (herdrPaneId && rexBlock)
+    return {
+      usage:
+        "both $HERDR_PANE_ID and $REX_BLOCK are set, so self-send cannot tell which one this session runs in; unset the one it does not",
+    };
+  if (herdrPaneId) return herdrDestination(ports.herdr, herdrPaneId);
+  if (rexBlock) return rexDestination(ports.rex, rexBlock);
+  return {
+    usage:
+      "not running under a herdr pane or a rex block ($HERDR_PANE_ID and $REX_BLOCK unset); cannot self-send",
+  };
+}
 export function armWatcher(prompts: string[], logPath: string): void {
   const logFd = openSync(logPath, "w");
   spawn(
@@ -56,15 +86,18 @@ export function armWatcher(prompts: string[], logPath: string): void {
 }
 export function selfSend(
   argv: string[],
-  herdr: HerdrSendPort,
+  ports: {
+    herdr: HerdrSendPort;
+    rex: RexSendPort;
+  },
   env: SelfSendEnv,
 ): SelfSendResult {
-  const pane = env.pane;
-  if (!pane) {
-    const detail =
-      "not running under a herdr pane ($HERDR_PANE_ID unset); cannot self-send";
+  const destination = selfDestination(ports, env);
+  if ("usage" in destination) {
+    const detail = destination.usage;
     return { ok: false, error: "usage", payload: { detail }, summary: detail };
   }
+  const { port, target, key } = destination;
   const watching = argv[0] === SELF_SEND_WATCH_FLAG;
   const prompts = watching ? argv.slice(1) : argv;
   const notSlash = prompts.find((p) => !p || !p.startsWith("/"));
@@ -80,48 +113,51 @@ export function selfSend(
     return { ok: false, error: "usage", payload: { detail }, summary: detail };
   }
   if (!watching) {
-    env.arm(prompts, selfSendWatchLog(pane));
-    return { ok: true, payload: { target: pane, prompts, armed: true } };
+    env.arm(prompts, selfSendWatchLog(target));
+    return { ok: true, payload: { ...key, prompts, armed: true } };
   }
   const waitStartedAt = Date.now();
   const settled = waitInputAccepting(
-    herdr,
-    pane,
+    port,
+    target,
     waitStartedAt + SELF_SEND_IDLE_TIMEOUT_MS,
-    (ms) => herdr.waitIdle(pane, ms),
+    (ms) => port.waitIdle(target, ms),
     DEFAULT_SESSION_TIMINGS.idleProbeSliceMs,
   );
   if (settled === "timeout") {
+    const visibleScreen = port.readVisible(target);
+    const diagnostics = port.readFailureDiagnostics(target);
+    const reading = diagnosticsReadingHint(diagnostics);
     return {
       ok: false,
       error: "not-ready",
       payload: {
-        target: pane,
+        ...key,
         prompts,
         stage: SELF_SEND_GATES[0],
         timeoutMs: SELF_SEND_IDLE_TIMEOUT_MS,
         elapsedMs: Date.now() - waitStartedAt,
-        paneTail: herdr.readVisible(pane),
-        detection: herdr.agentExplain(pane),
+        visibleScreen,
+        ...diagnostics,
       },
-      summary: `self-send ${pane}: not-ready — stage=idle (${Date.now() - waitStartedAt}ms; read the screen classification with \`| jq .detection\`)`,
+      summary: `self-send ${target}: not-ready — stage=idle (${Date.now() - waitStartedAt}ms; read ${reading.subject} with ${reading.jq})`,
     };
   }
-  const boxBody = herdr.readBoxBody(pane);
+  const boxBody = port.readBoxBody(target);
   if (boxBody !== "") {
     return {
       ok: false,
       error: "not-ready",
       payload: {
-        target: pane,
+        ...key,
         prompts,
         stage: SELF_SEND_GATES[1],
         boxBody,
       },
-      summary: `self-send ${pane}: not-ready — stage=draft (nothing was typed because the input box holds a draft)`,
+      summary: `self-send ${target}: not-ready — stage=draft (nothing was typed because the input box holds a draft)`,
     };
   }
-  const sender = new AgentSender(herdr, pane);
+  const sender = new AgentSender(port, target);
   const sent: {
     prompt: string;
     evidence: SendEvidence;
@@ -134,29 +170,31 @@ export function selfSend(
     }
     const failedAt = index + 1;
     const where = `${failedAt}/${prompts.length}`;
-    if (result.reason === "agent-vanished") {
+    if (result.reason !== "unverified") {
       return {
         ok: false,
-        error: "agent-vanished",
+        error: result.reason,
         payload: {
           stage: "alive",
-          target: pane,
+          ...key,
           prompts,
           prompt,
           failedAt,
           sent,
           attempts: result.attempts,
           trace: result.trace,
+          message: result.message,
         },
-        summary: `self-send ${pane} ${prompt} (${where}): agent-vanished — stage=alive — the target could not be resolved and nothing was ever typed`,
+        summary: `self-send ${target} ${prompt} (${where}): ${result.reason} — stage=alive — ${result.message ?? "the target could not be resolved and nothing was ever typed"}`,
       };
     }
+    const reading = diagnosticsReadingHint(result);
     return {
       ok: false,
       error: "send-unverified",
       payload: {
         stage: lastStage(result.trace),
-        target: pane,
+        ...key,
         prompts,
         prompt,
         failedAt,
@@ -167,8 +205,8 @@ export function selfSend(
         sendVerdict: result.sendVerdict,
         ...snapshotFields(result),
       },
-      summary: `self-send ${pane} ${prompt} (${where}): send-unverified — stage=${lastStage(result.trace)} verify=${result.verify} sendVerdict=${result.sendVerdict} lastAgentStatus=${result.lastAgentStatus} attempts=${result.attempts} (read the box / pane dumps and the screen classification with \`| jq -r .boxBody\` / \`| jq -r .paneTail\` / \`| jq .detection\`)`,
+      summary: `self-send ${target} ${prompt} (${where}): send-unverified — stage=${lastStage(result.trace)} verify=${result.verify} sendVerdict=${result.sendVerdict} lastAgentStatus=${result.lastAgentStatus} attempts=${result.attempts} (read the box / screen dumps and ${reading.subject} with \`| jq -r .boxBody\` / \`| jq -r .visibleScreen\` / ${reading.jq})`,
     };
   }
-  return { ok: true, payload: { target: pane, prompts, sent } };
+  return { ok: true, payload: { ...key, prompts, sent } };
 }

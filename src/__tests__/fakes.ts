@@ -1,10 +1,16 @@
+import type { CmdResult, Exec } from "../command-exec.js";
 import type {
-  CmdResult,
-  Exec,
   HerdrLaunchPort,
+  HerdrPort,
   HerdrSendPort,
 } from "../herdr-adapter.js";
-import type { HerdrPort } from "../launcher.js";
+import type {
+  BlockGetResponse,
+  RexLaunchPort,
+  RexPort,
+  RexSendPort,
+} from "../rex-adapter.js";
+import type { TraceEntry } from "../stages.js";
 import type { SessionTimings } from "../timings.js";
 
 export function fakeSendPort(): HerdrSendPort {
@@ -43,7 +49,7 @@ export function fixedBox(
 }
 export function fakeLaunchPort(): HerdrLaunchPort {
   return {
-    probeServer: () => "up",
+    probeServer: () => ({ status: "up", stderr: "" }),
     tabCreate: () => ({ ok: true, tabId: "tab-1", paneId: "w1:p1" }),
     paneWaitOutput: () => "matched",
     paneReadTail: () => "",
@@ -76,6 +82,11 @@ export const FAST_TIMINGS: Partial<SessionTimings> = {
   shellReadyTimeoutMs: 20,
   shellProbeWaitMs: 5,
 };
+export const marks = (trace: readonly TraceEntry[]) =>
+  trace.map(
+    (e) =>
+      `${e.attempt === undefined ? "" : `${e.attempt} `}${e.stage}:${e.result}`,
+  );
 export type ExecRouter = (bin: string, args: string[]) => CmdResult | undefined;
 export function fakeExec(router: ExecRouter): Exec {
   return (bin, args) => {
@@ -87,6 +98,90 @@ export function fakeExec(router: ExecRouter): Exec {
 export function execOk(stdout = ""): CmdResult {
   return { code: 0, stdout, stderr: "" };
 }
-export function execNg(stderr = ""): CmdResult {
-  return { code: 1, stdout: "", stderr };
+export function execNg(stderr = "", code = 1): CmdResult {
+  return { code, stdout: "", stderr };
+}
+export const BLOCK = "block:00000000-0000-0000-0000-000000000001";
+export function blockStatus(
+  status: string | null,
+  block = BLOCK,
+): BlockGetResponse {
+  return {
+    block_id: block,
+    agent_status: status,
+    record: status === null ? null : { state: status, app: "claude-code" },
+  };
+}
+export function fakeRexSendPort(): RexSendPort {
+  let box = "";
+  return {
+    blockGet: () => null,
+    waitIdle: () => true,
+    waitIdleOrBlocked: () => true,
+    waitWorking: () => true,
+    readVisible: () => "",
+    blockSendTextThenEnter: () => {
+      box = "";
+    },
+    blockSendText: (_block: string, text: string) => {
+      box += text;
+    },
+    readBox: () => ({ body: box, truncated: false }),
+    readBoxBody: () => box,
+    blockSendKey: () => {
+      box = "";
+    },
+  };
+}
+export function rexSessions(...ids: string[]): Pick<RexPort, "listSessions"> {
+  return {
+    listSessions: () => ({
+      ok: true,
+      sessions: ids.map((id) => ({ session_id: id, label: `label-${id}` })),
+    }),
+  };
+}
+export function fakeRexLaunchPort(): RexLaunchPort {
+  return {
+    runClaudeInNewBlock: () => ({ ok: true, block: BLOCK }),
+    listSessions: () => ({
+      ok: true,
+      sessions: [{ session_id: "session:1", label: "main" }],
+    }),
+  };
+}
+export function fakeRexPort(over: Partial<RexPort> = {}): RexPort {
+  return {
+    ...fakeRexSendPort(),
+    ...fakeRexLaunchPort(),
+    blockGet: () => blockStatus("idle"),
+    resolveBlockId: (block: string) => ({ ok: true, block }),
+    ...over,
+  };
+}
+export function herdrVanishingAfterEnter(
+  pane = "w1:p1",
+): Pick<HerdrPort, "agentGet" | "waitWorking"> {
+  let alive = true;
+  return {
+    agentGet: () =>
+      alive ? { agent: "claude", agent_status: "idle", pane_id: pane } : null,
+    waitWorking: () => {
+      alive = false;
+      return false;
+    },
+  };
+}
+export function rexVanishingAfterEnter(): Pick<
+  RexPort,
+  "blockGet" | "waitWorking"
+> {
+  let alive = true;
+  return {
+    blockGet: () => (alive ? blockStatus("idle") : null),
+    waitWorking: () => {
+      alive = false;
+      return false;
+    },
+  };
 }

@@ -1,11 +1,14 @@
+import type { BoxRead } from "./claude-input-box-parser.js";
 import type {
-  BoxRead,
-  HerdrSendPort,
-  ScreenDetection,
-} from "./herdr-adapter.js";
+  FailureDiagnostics,
+  MultiplexerPort,
+  MultiplexerVocabulary,
+  TargetLiveness,
+} from "./multiplexer-port.js";
 import type { StageId, TraceEntry, TraceResult } from "./stages.js";
 import type { GateTimings, SendTimings } from "./timings.js";
-import { sleepSync } from "./herdr-adapter.js";
+import { sleepSync } from "./command-exec.js";
+import { pickFailureDiagnostics } from "./multiplexer-port.js";
 import {
   EXIT_DIALOG_MAX_ENTERS,
   INTERSTITIAL_MAX_ENTERS,
@@ -16,7 +19,7 @@ import {
 } from "./stages.js";
 import { DEFAULT_SESSION_TIMINGS } from "./timings.js";
 
-const RC_CONNECTING_RE = /\/rc connecting/;
+export const RC_CONNECTING_RE = /\/rc connecting/;
 export function splitChunks(text: string, maxBytes: number): string[] {
   const chunks: string[] = [];
   let cur = "";
@@ -67,9 +70,9 @@ export function matchOwnBody(
   if (pasted) return { kind: "partial" };
   return whole.includes(read) ? { kind: "partial" } : { kind: "foreign" };
 }
-const INTERSTITIAL_RE =
+export const INTERSTITIAL_RE =
   /New MCP server[s]? found in this project|Use this MCP server|Select any you wish to enable/i;
-const WORKSPACE_TRUST_RE =
+export const WORKSPACE_TRUST_RE =
   /Quick safety check: Is this a project you created or one you trust|Yes, I trust this folder/i;
 export const UNTRUSTED_WORKSPACE_MESSAGE =
   "claude asked whether this workspace is trusted, and its default choice is" +
@@ -80,41 +83,23 @@ export const UNTRUSTED_WORKSPACE_MESSAGE =
   " `projects[<path>].hasTrustDialogAccepted` to true in `~/.claude.json`. Note" +
   " that claude decides trust per git repository, so a linked worktree inherits" +
   " it from the repository it was created from.";
-const EXIT_DIALOG_RE = /Background work is running|Exit and stop tasks/;
-function isBlocked(herdr: HerdrSendPort, target: string): boolean {
-  return herdr.agentGet(target)?.agent_status === "blocked";
+export const EXIT_DIALOG_RE = /Background work is running|Exit and stop tasks/;
+function isBlocked(port: MultiplexerPort, target: string): boolean {
+  return port.readAgentStatus(target) === "blocked";
 }
-export const BACKGROUND_WORK_RULE_IDS: readonly string[] = [];
-export type IdleOutcome = "idle" | "background-work" | "timeout";
-function isBackgroundWorkOnly(
-  herdr: HerdrSendPort,
-  target: string,
-  detection: ScreenDetection,
-  ruleIds: readonly string[] = BACKGROUND_WORK_RULE_IDS,
-): boolean {
-  const id = detection.matchedRule?.id;
-  return (
-    id !== undefined &&
-    ruleIds.includes(id) &&
-    herdr.readBoxBody(target) !== null
-  );
-}
+export type IdleOutcome = "idle" | "timeout";
 export function waitInputAccepting(
-  herdr: HerdrSendPort,
+  port: MultiplexerPort,
   target: string,
   deadline: number,
   settle: (timeoutMs: number) => boolean,
   sliceMs: number,
-  backgroundWorkRuleIds: readonly string[] = BACKGROUND_WORK_RULE_IDS,
 ): IdleOutcome {
   while (true) {
     const remaining = deadline - Date.now();
     if (remaining <= 0) return "timeout";
     if (settle(Math.min(remaining, sliceMs))) return "idle";
-    const detection = herdr.agentExplain(target);
-    if (detection === null) return "timeout";
-    if (isBackgroundWorkOnly(herdr, target, detection, backgroundWorkRuleIds))
-      return "background-work";
+    if (!port.isTargetStillObservable(target)) return "timeout";
   }
 }
 export type GateFailReason = "timeout" | "untrusted-workspace";
@@ -124,14 +109,13 @@ export type InputGateResult =
       elapsedMs: number;
       trace: TraceEntry[];
     }
-  | {
+  | ({
       ok: false;
       reason: GateFailReason;
       stage: StageId;
       elapsedMs: number;
       trace: TraceEntry[];
-      detection: ScreenDetection | null;
-    };
+    } & FailureDiagnostics);
 export const TERMINATING_SLASH_COMMANDS = ["/exit", "/quit"];
 export const TURNLESS_SLASH_COMMANDS = [
   ...TERMINATING_SLASH_COMMANDS,
@@ -141,9 +125,12 @@ export const TURNLESS_SLASH_COMMANDS = [
 export function isTurnlessCommand(text: string): boolean {
   return TURNLESS_SLASH_COMMANDS.includes(text.trim().split(/\s+/)[0] ?? "");
 }
-export type SendVerify = "herdr-agent-working" | "claude-box-cleared";
+export type SendVerify =
+  MultiplexerVocabulary["agentWorking"] | "claude-box-cleared";
 export type SendEvidence =
-  "herdr-agent-working" | "claude-box-cleared" | "herdr-agent-gone";
+  | MultiplexerVocabulary["agentWorking"]
+  | "claude-box-cleared"
+  | MultiplexerVocabulary["agentGone"];
 export type SendVerdict =
   | "not-delivered"
   | "landed-not-submitted"
@@ -156,9 +143,10 @@ type SendSnapshot = {
   trace: TraceEntry[];
   lastAgentStatus: string | null;
   boxBody: string | null;
-  paneTail: string;
-  detection: ScreenDetection | null;
+  visibleScreen: string;
 };
+export type AgentVanishedReason =
+  "agent-vanished" | "agent-vanished-after-enter";
 export type SendResult =
   | {
       ok: true;
@@ -168,16 +156,18 @@ export type SendResult =
     }
   | {
       ok: false;
-      reason: "agent-vanished";
+      reason: AgentVanishedReason;
       attempts: number;
       trace: TraceEntry[];
+      message?: string;
     }
   | ({
       ok: false;
       reason: "unverified";
       verify: SendVerify;
       sendVerdict: SendVerdict;
-    } & SendSnapshot);
+    } & SendSnapshot &
+      FailureDiagnostics);
 export function snapshotFields(
   sent: Extract<
     SendResult,
@@ -185,15 +175,13 @@ export function snapshotFields(
       reason: "unverified";
     }
   >,
-): Pick<
-  SendSnapshot,
-  "lastAgentStatus" | "boxBody" | "paneTail" | "detection"
-> {
+): Pick<SendSnapshot, "lastAgentStatus" | "boxBody" | "visibleScreen"> &
+  Partial<FailureDiagnostics> {
   return {
     lastAgentStatus: sent.lastAgentStatus,
     boxBody: sent.boxBody,
-    paneTail: sent.paneTail,
-    detection: sent.detection,
+    visibleScreen: sent.visibleScreen,
+    ...pickFailureDiagnostics(sent),
   };
 }
 export function lastStage(trace: readonly TraceEntry[]): StageId {
@@ -203,12 +191,41 @@ export function lastStage(trace: readonly TraceEntry[]): StageId {
 function hasEnteredRound(trace: readonly TraceEntry[]): boolean {
   return trace.some((e) => e.stage === "enter");
 }
-export type ResolvedTarget = {
-  agentLabel: string | null;
-  agentStatus: string | null;
-};
-function isAgentGone(at: ResolvedTarget | null): boolean {
-  return at === null || !at.agentLabel || at.agentStatus === "unknown";
+export const VANISHED_AFTER_ENTER_MESSAGE =
+  "The target disappeared after Enter was pressed, before the submit could be" +
+  " verified. The prompt may have been accepted, so check whether it ran before" +
+  " sending it again.";
+export const VANISHED_BEFORE_ENTER_MESSAGE =
+  "The target disappeared after the body was typed but before Enter was" +
+  " pressed. Nothing was submitted, so it is safe to send again.";
+function vanishedResult(
+  trace: TraceEntry[],
+  attempts: number,
+): Extract<
+  SendResult,
+  {
+    reason: AgentVanishedReason;
+  }
+> {
+  if (hasEnteredRound(trace))
+    return {
+      ok: false,
+      reason: "agent-vanished-after-enter",
+      attempts,
+      trace,
+      message: VANISHED_AFTER_ENTER_MESSAGE,
+    };
+  const typed = trace.some((e) => e.stage === "type");
+  return {
+    ok: false,
+    reason: "agent-vanished",
+    attempts,
+    trace,
+    ...(typed ? { message: VANISHED_BEFORE_ENTER_MESSAGE } : {}),
+  };
+}
+function isAgentGone(at: TargetLiveness | null): boolean {
+  return at === null || at.claudeHasLeft;
 }
 function classifyResidual(
   box: BoxRead,
@@ -228,7 +245,7 @@ export function classifyVerdict(
   sendText: string,
 ): SendVerdict {
   const chunks = splitChunks(sendText, SEND_CHUNK_MAX_BYTES);
-  if (verify === "herdr-agent-working") {
+  if (verify !== "claude-box-cleared") {
     if (lateWorking || agentStatus === "working") return "submitted-late";
     if (box === null) return "unreadable";
     if (box.body !== "") {
@@ -246,7 +263,7 @@ export function classifyVerdict(
   return hasEnteredRound(trace) ? "submitted-late" : "not-delivered";
 }
 export function inputReadyGate(
-  herdr: HerdrSendPort,
+  port: MultiplexerPort,
   target: string,
   deadline: number,
   detectInterstitial: boolean,
@@ -280,7 +297,7 @@ export function inputReadyGate(
       stage: at,
       elapsedMs: Date.now() - startedAt,
       trace: rows(),
-      detection: herdr.agentExplain(target),
+      ...port.readFailureDiagnostics(target),
     };
   };
   while (true) {
@@ -288,22 +305,21 @@ export function inputReadyGate(
     if (remaining <= 0) return fail(stage);
     const idleStartedAt = Date.now();
     const settled = waitInputAccepting(
-      herdr,
+      port,
       target,
       deadline,
       (ms) =>
         detectInterstitial
-          ? herdr.waitIdleOrBlocked(target, ms)
-          : herdr.waitIdle(target, ms),
+          ? port.waitIdleOrBlocked(target, ms)
+          : port.waitIdle(target, ms),
       timings.idleProbeSliceMs,
     );
     add("idle", idleStartedAt);
     if (settled === "timeout") {
       return fail("idle");
     }
-    if (settled === "background-work") ended.set("idle", "background-work");
     const roundStartedAt = Date.now();
-    const visible = herdr.readVisible(target);
+    const visible = port.readVisible(target);
     if (detectInterstitial && WORKSPACE_TRUST_RE.test(visible)) {
       sawDialog = true;
       add("dialog", roundStartedAt);
@@ -313,11 +329,11 @@ export function inputReadyGate(
     if (
       detectInterstitial &&
       interstitialEnters < INTERSTITIAL_MAX_ENTERS &&
-      (isBlocked(herdr, target) || mcpDialog)
+      (isBlocked(port, target) || mcpDialog)
     ) {
       sawDialog = true;
       stage = "dialog";
-      herdr.agentSendKeys(target, mcpDialog ? "esc" : "Enter");
+      port.pressKey(target, mcpDialog ? "escape" : "enter");
       interstitialEnters++;
       sleepSync(timings.interstitialSettleMs);
       add("dialog", roundStartedAt);
@@ -328,7 +344,7 @@ export function inputReadyGate(
         "dialog",
         interstitialEnters >= INTERSTITIAL_MAX_ENTERS ? "fail-open" : "ok",
       );
-    if (herdr.readBoxBody(target) === null) {
+    if (port.readBoxBody(target) === null) {
       stage = "box";
       sleepSync(timings.inputReadyPollMs);
       add("box", roundStartedAt);
@@ -354,35 +370,35 @@ export function inputReadyGate(
 export class AgentSender {
   private readonly timings: SendTimings & GateTimings;
   constructor(
-    private readonly herdr: HerdrSendPort,
-    private readonly pane: string | null,
+    private readonly port: MultiplexerPort,
+    private readonly target: string | null,
     timings?: Partial<SendTimings & GateTimings>,
   ) {
     this.timings = { ...DEFAULT_SESSION_TIMINGS, ...timings };
   }
   private pollBox(
-    pane: string,
+    target: string,
     timeoutMs: number,
     pred: (body: string | null) => boolean,
   ): string | null {
     const deadline = Date.now() + timeoutMs;
-    let body = this.herdr.readBoxBody(pane);
+    let body = this.port.readBoxBody(target);
     while (!pred(body) && Date.now() < deadline) {
       sleepSync(this.timings.pollIntervalMs);
-      body = this.herdr.readBoxBody(pane);
+      body = this.port.readBoxBody(target);
     }
     return body;
   }
   private pollBoxRead(
-    pane: string,
+    target: string,
     timeoutMs: number,
     pred: (box: BoxRead | null) => boolean,
   ): BoxRead | null {
     const deadline = Date.now() + timeoutMs;
-    let box = this.herdr.readBox(pane);
+    let box = this.port.readBox(target);
     while (!pred(box) && Date.now() < deadline) {
       sleepSync(this.timings.pollIntervalMs);
-      box = this.herdr.readBox(pane);
+      box = this.port.readBox(target);
     }
     return box;
   }
@@ -395,20 +411,20 @@ export class AgentSender {
       sleepSync(Math.min(remaining, this.timings.inputReadyPollMs));
     }
   }
-  resolve(): ResolvedTarget | null {
-    const pane = this.pane;
-    if (!pane) return null;
-    const agent = this.herdr.agentGet(pane);
-    return agent?.pane_id
-      ? {
-          agentLabel: agent.agent ?? null,
-          agentStatus: agent.agent_status ?? null,
-        }
-      : null;
+  private isExitDialogOpen(at: TargetLiveness | null, target: string): boolean {
+    if (
+      this.port.exitDialogRequiresBlockedStatus &&
+      at?.agentStatus !== "blocked"
+    )
+      return false;
+    return EXIT_DIALOG_RE.test(this.port.readVisible(target));
+  }
+  resolve(): TargetLiveness | null {
+    return this.target ? this.port.readTargetLiveness(this.target) : null;
   }
   send(text: string): SendResult {
-    const pane = this.pane;
-    if (!pane)
+    const target = this.target;
+    if (!target)
       return {
         ok: false,
         reason: "agent-vanished",
@@ -416,13 +432,14 @@ export class AgentSender {
         trace: [{ attempt: 1, stage: "alive", ms: 0, result: "gone" }],
       };
     return isTurnlessCommand(text)
-      ? this.sendVerifyBoxCleared(text, pane)
-      : this.sendVerifyWorking(text, pane);
+      ? this.sendVerifyBoxCleared(text, target)
+      : this.sendVerifyWorking(text, target);
   }
   clearPrompt(): SendResult {
     return this.send("/clear");
   }
-  private sendVerifyBoxCleared(rawCommand: string, pane: string): SendResult {
+  private sendVerifyBoxCleared(rawCommand: string, target: string): SendResult {
+    const { agentGone } = this.port.vocabulary;
     const command = rawCommand.endsWith(" ") ? rawCommand : `${rawCommand} `;
     const terminating = TERMINATING_SLASH_COMMANDS.includes(command.trim());
     let attempts = 0;
@@ -433,7 +450,7 @@ export class AgentSender {
       startedAt: number,
       result: TraceResult,
     ) => trace.push({ attempt, stage, ms: Date.now() - startedAt, result });
-    const goneAfterSend = (at: ResolvedTarget | null) =>
+    const goneAfterSend = (at: TargetLiveness | null) =>
       terminating && hasEnteredRound(trace) && isAgentGone(at);
     let exitDialogEnters = 0;
     const awaitExitAfterBoxCleared = (attempt: number): SendResult | null => {
@@ -447,15 +464,14 @@ export class AgentSender {
             ok: true,
             attempts: attempt,
             trace,
-            evidence: "herdr-agent-gone",
+            evidence: agentGone,
           };
         if (
           exitDialogEnters < EXIT_DIALOG_MAX_ENTERS &&
-          at?.agentStatus === "blocked" &&
-          EXIT_DIALOG_RE.test(this.herdr.readVisible(pane))
+          this.isExitDialogOpen(at, target)
         ) {
           const dialogStartedAt = Date.now();
-          this.herdr.agentSendKeys(pane, "Enter");
+          this.port.pressKey(target, "enter");
           exitDialogEnters++;
           const gone = this.waitAgentGone(t.exitDialogGoneTimeoutMs);
           mark(attempt, "dialog", dialogStartedAt, gone ? "ok" : "timeout");
@@ -464,7 +480,7 @@ export class AgentSender {
                 ok: true,
                 attempts: attempt,
                 trace,
-                evidence: "herdr-agent-gone",
+                evidence: agentGone,
               }
             : null;
         }
@@ -481,10 +497,15 @@ export class AgentSender {
       const aliveStartedAt = Date.now();
       const at = this.resolve();
       if (goneAfterSend(at))
-        return { ok: true, attempts, trace, evidence: "herdr-agent-gone" };
+        return {
+          ok: true,
+          attempts,
+          trace,
+          evidence: agentGone,
+        };
       if (!at) {
         mark(attempt, "alive", aliveStartedAt, "gone");
-        return { ok: false, reason: "agent-vanished", attempts, trace };
+        return vanishedResult(trace, attempts);
       }
       mark(attempt, "alive", aliveStartedAt, "ok");
       const t = this.timings;
@@ -492,20 +513,24 @@ export class AgentSender {
         terminating &&
         exitDialogEnters < EXIT_DIALOG_MAX_ENTERS &&
         hasEnteredRound(trace) &&
-        at.agentStatus === "blocked" &&
-        EXIT_DIALOG_RE.test(this.herdr.readVisible(pane))
+        this.isExitDialogOpen(at, target)
       ) {
         const dialogStartedAt = Date.now();
-        this.herdr.agentSendKeys(pane, "Enter");
+        this.port.pressKey(target, "enter");
         exitDialogEnters++;
         const gone = this.waitAgentGone(t.exitDialogGoneTimeoutMs);
         mark(attempt, "dialog", dialogStartedAt, gone ? "ok" : "timeout");
         if (gone)
-          return { ok: true, attempts, trace, evidence: "herdr-agent-gone" };
+          return {
+            ok: true,
+            attempts,
+            trace,
+            evidence: agentGone,
+          };
         continue;
       }
       const boxStartedAt = Date.now();
-      const body = this.pollBox(pane, t.boxReadyTimeoutMs, (b) => b !== null);
+      const body = this.pollBox(target, t.boxReadyTimeoutMs, (b) => b !== null);
       if (body === null) {
         mark(attempt, "box", boxStartedAt, "timeout");
         continue;
@@ -513,11 +538,11 @@ export class AgentSender {
       if (body === "") {
         mark(attempt, "box", boxStartedAt, "ok");
         const typeStartedAt = Date.now();
-        this.herdr.paneRun(pane, command);
+        this.port.typeTextThenEnter(target, command);
         mark(attempt, "type", typeStartedAt, "ok");
         const enterStartedAt = Date.now();
         sleepSync(t.slashSubmitFloorMs);
-        if (this.pollBox(pane, t.landingTimeoutMs, (b) => b === "") === "") {
+        if (this.pollBox(target, t.landingTimeoutMs, (b) => b === "") === "") {
           mark(attempt, "enter", enterStartedAt, "ok");
           if (!terminating)
             return {
@@ -536,8 +561,8 @@ export class AgentSender {
       if (matchOwnBody({ body, truncated: false }, [command]).kind === "same") {
         mark(attempt, "box", boxStartedAt, "ok");
         const enterStartedAt = Date.now();
-        this.herdr.agentSendKeys(pane, "Enter");
-        if (this.pollBox(pane, t.landingTimeoutMs, (b) => b === "") === "") {
+        this.port.pressKey(target, "enter");
+        if (this.pollBox(target, t.landingTimeoutMs, (b) => b === "") === "") {
           mark(attempt, "enter", enterStartedAt, "ok");
           if (!terminating)
             return {
@@ -557,10 +582,15 @@ export class AgentSender {
       break;
     }
     if (terminating && hasEnteredRound(trace) && isAgentGone(this.resolve()))
-      return { ok: true, attempts, trace, evidence: "herdr-agent-gone" };
-    const box = this.herdr.readBox(pane);
-    const lastAgentStatus = this.herdr.agentGet(pane)?.agent_status ?? null;
-    const detection = this.herdr.agentExplain(pane);
+      return {
+        ok: true,
+        attempts,
+        trace,
+        evidence: agentGone,
+      };
+    const box = this.port.readBox(target);
+    const { agentStatus: lastAgentStatus, diagnostics } =
+      this.port.readTerminalSnapshot(target);
     return {
       ok: false,
       reason: "unverified",
@@ -577,14 +607,15 @@ export class AgentSender {
       ),
       lastAgentStatus,
       boxBody: box?.body ?? null,
-      paneTail: this.paneTail(),
-      detection,
+      visibleScreen: this.visibleScreen(),
+      ...diagnostics,
     };
   }
-  private sendVerifyWorking(sendText: string, pane: string): SendResult {
+  private sendVerifyWorking(sendText: string, target: string): SendResult {
     const chunks = splitChunks(sendText, SEND_CHUNK_MAX_BYTES);
     let attempts = 0;
-    let verify: SendVerify = "herdr-agent-working";
+    const { agentWorking } = this.port.vocabulary;
+    let verify: SendVerify = agentWorking;
     const trace: TraceEntry[] = [];
     const mark = (
       attempt: number,
@@ -598,25 +629,20 @@ export class AgentSender {
       const at = this.resolve();
       if (!at) {
         mark(attempt, "alive", aliveStartedAt, "gone");
-        return { ok: false, reason: "agent-vanished", attempts, trace };
+        return vanishedResult(trace, attempts);
       }
       mark(attempt, "alive", aliveStartedAt, "ok");
       const t = this.timings;
       verify =
-        at.agentStatus === "working"
-          ? "claude-box-cleared"
-          : "herdr-agent-working";
+        at.agentStatus === "working" ? "claude-box-cleared" : agentWorking;
       const submitted = () =>
         verify === "claude-box-cleared"
-          ? this.pollBox(pane, t.landingTimeoutMs, (b) => b === "") === ""
-          : this.herdr.waitWorking(pane, SEND_VERIFY_TIMEOUT_MS);
-      const evidence: SendEvidence =
-        verify === "claude-box-cleared"
-          ? "claude-box-cleared"
-          : "herdr-agent-working";
+          ? this.pollBox(target, t.landingTimeoutMs, (b) => b === "") === ""
+          : this.port.waitWorking(target, SEND_VERIFY_TIMEOUT_MS);
+      const evidence: SendEvidence = verify;
       const boxStartedAt = Date.now();
       const box = this.pollBoxRead(
-        pane,
+        target,
         t.boxReadyTimeoutMs,
         (b) => b !== null,
       );
@@ -638,7 +664,7 @@ export class AgentSender {
         if (m.kind === "same") {
           mark(attempt, "box", boxStartedAt, "ok");
           const enterStartedAt = Date.now();
-          this.herdr.agentSendKeys(pane, "Enter");
+          this.port.pressKey(target, "enter");
           if (submitted()) {
             mark(attempt, "enter", enterStartedAt, "ok");
             return { ok: true, attempts, trace, evidence };
@@ -652,9 +678,9 @@ export class AgentSender {
       const typeStartedAt = Date.now();
       let typed: TraceResult = chunks.length === 0 ? "timeout" : "ok";
       for (let k = from; k < chunks.length; k++) {
-        this.herdr.paneSendText(pane, chunks[k]);
+        this.port.typeText(target, chunks[k]);
         const want = k + 1;
-        const landed = this.pollBoxRead(pane, t.landingTimeoutMs, (b) => {
+        const landed = this.pollBoxRead(target, t.landingTimeoutMs, (b) => {
           if (b === null || b.body === "") return false;
           const m = matchOwnBody(b, chunks);
           return want === chunks.length
@@ -679,7 +705,7 @@ export class AgentSender {
       if (typed === "partial") break;
       if (typed !== "ok") continue;
       const enterStartedAt = Date.now();
-      this.herdr.agentSendKeys(pane, "Enter");
+      this.port.pressKey(target, "enter");
       if (submitted()) {
         mark(attempt, "enter", enterStartedAt, "ok");
         return { ok: true, attempts, trace, evidence };
@@ -687,18 +713,18 @@ export class AgentSender {
       mark(attempt, "enter", enterStartedAt, "timeout");
     }
     let lateWorking = false;
-    if (verify === "herdr-agent-working") {
+    if (verify !== "claude-box-cleared") {
       const graceStartedAt = Date.now();
-      lateWorking = this.herdr.waitWorking(pane, SEND_GRACE_MS);
+      lateWorking = this.port.waitWorking(target, SEND_GRACE_MS);
       trace.push({
         stage: "grace",
         ms: Date.now() - graceStartedAt,
         result: lateWorking ? "ok" : "timeout",
       });
     }
-    const box = this.herdr.readBox(pane);
-    const lastAgentStatus = this.herdr.agentGet(pane)?.agent_status ?? null;
-    const detection = this.herdr.agentExplain(pane);
+    const box = this.port.readBox(target);
+    const { agentStatus: lastAgentStatus, diagnostics } =
+      this.port.readTerminalSnapshot(target);
     return {
       ok: false,
       reason: "unverified",
@@ -715,11 +741,11 @@ export class AgentSender {
       ),
       lastAgentStatus,
       boxBody: box?.body ?? null,
-      paneTail: this.paneTail(),
-      detection,
+      visibleScreen: this.visibleScreen(),
+      ...diagnostics,
     };
   }
-  paneTail(): string {
-    return this.pane ? this.herdr.readVisible(this.pane) : "";
+  visibleScreen(): string {
+    return this.target ? this.port.readVisible(this.target) : "";
   }
 }

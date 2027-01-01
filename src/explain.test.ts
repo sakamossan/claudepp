@@ -17,7 +17,10 @@ describe("resolveTopic", () => {
   });
   it("エラーコードからトピックへ解決する", () => {
     expect(resolveTopic("send-unverified")).toBe("send-protocol");
-    expect(resolveTopic("agent-vanished")).toBe("herdr-agent-alive");
+    expect(resolveTopic("agent-vanished")).toBe("destination-agent-alive");
+    expect(resolveTopic("agent-vanished-after-enter")).toBe(
+      "destination-agent-alive",
+    );
     expect(resolveTopic("not-ready")).toBe("input-ready");
     expect(resolveTopic("usage")).toBe("output-contract");
   });
@@ -28,14 +31,20 @@ describe("resolveTopic", () => {
 });
 describe("hintFor", () => {
   it("エラーコードに対応するトピックへの入口を返す", () => {
-    expect(hintFor("send-unverified")).toBe("h2cv explain send-protocol");
-    expect(hintFor("usage")).toBe("h2cv explain output-contract");
+    expect(hintFor("send-unverified")).toBe("claudepp explain send-protocol");
+    expect(hintFor("usage")).toBe("claudepp explain output-contract");
+    expect(hintFor("agent-vanished")).toBe(
+      "claudepp explain destination-agent-alive",
+    );
+    expect(hintFor("agent-vanished-after-enter")).toBe(
+      "claudepp explain destination-agent-alive",
+    );
   });
   it("全エラーコードの hint がそのまま resolveTopic で引ける (コピペで往復できる)", () => {
     for (const code of Object.keys(
       ERROR_TOPIC,
     ) as (keyof typeof ERROR_TOPIC)[]) {
-      const arg = hintFor(code).replace("h2cv explain ", "");
+      const arg = hintFor(code).replace("claudepp explain ", "");
       expect(resolveTopic(arg)).toBe(ERROR_TOPIC[code]);
     }
   });

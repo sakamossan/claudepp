@@ -4,9 +4,8 @@ export default defineConfig({
   test: {
     include: ["src/**/*.test.ts"],
     globals: false,
-    fileParallelism: false,
+    maxWorkers: 4,
     testTimeout: 30000,
     hookTimeout: 30000,
-    setupFiles: ["./src/setup-vitest.ts"],
   },
 });

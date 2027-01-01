@@ -1,8 +1,11 @@
-import type { ScreenDetection } from "./herdr-adapter.js";
-import type { HerdrPort } from "./launcher.js";
+import type { HerdrPort, ScreenDetection } from "./herdr-adapter.js";
 import { describe, expect, it, vi } from "vitest";
-import { fakeHerdrPort, fixedBox } from "./__tests__/fakes.js";
-import { run } from "./cli.js";
+import {
+  fakeHerdrPort,
+  fixedBox,
+  herdrVanishingAfterEnter,
+} from "./__tests__/fakes.js";
+import { runWithAnyCwd as run } from "./__tests__/run-cli.js";
 import { hintFor, TOPICS } from "./explain.js";
 
 const PANE = "w1:p2K";
@@ -45,17 +48,18 @@ function launchableHerdr() {
 }
 const LAUNCH_ARGV = [
   "launch",
+  "--multiplexer",
+  "herdr",
   "--cwd",
   "/wt/owner/repo/2063",
   "--agent-name",
   "repo-2063",
 ];
-describe("h2cv launch (#2063)", () => {
+describe("claudepp launch (#2063)", () => {
   it("起動から送出まで通れば ok:true + pane / promptSent を返す", () => {
-    const r = run(
-      [...LAUNCH_ARGV, "--prompt", "/my-skill run the tests"],
-      launchableHerdr(),
-    );
+    const r = run([...LAUNCH_ARGV, "--prompt", "/my-skill run the tests"], {
+      herdr: launchableHerdr(),
+    });
     expect(r.exitCode).toBe(0);
     expect(JSON.parse(r.stdout)).toMatchObject({
       ok: true,
@@ -65,7 +69,7 @@ describe("h2cv launch (#2063)", () => {
     });
   });
   it("--prompt 省略は起動だけで完了する (promptSent: false)", () => {
-    const r = run(LAUNCH_ARGV, launchableHerdr());
+    const r = run(LAUNCH_ARGV, { herdr: launchableHerdr() });
     expect(r.exitCode).toBe(0);
     expect(JSON.parse(r.stdout)).toMatchObject({ ok: true, promptSent: false });
   });
@@ -78,16 +82,21 @@ describe("h2cv launch (#2063)", () => {
         return { ok: true as const, busyRetries: 0 };
       },
     };
-    run([...LAUNCH_ARGV, "--", "--model", "fable"], herdr);
+    run([...LAUNCH_ARGV, "--", "--model", "fable"], { herdr });
     expect(seen).toEqual([["--model", "fable"]]);
   });
   it("素通し argv の中の --help はカタログ表示に化けない", () => {
-    const r = run([...LAUNCH_ARGV, "--", "--help"], launchableHerdr());
+    const r = run([...LAUNCH_ARGV, "--", "--help"], {
+      herdr: launchableHerdr(),
+    });
     expect(JSON.parse(r.stdout).ok).toBe(true);
     expect(JSON.parse(r.stdout)).not.toHaveProperty("commands");
   });
   it("起動先を欠けば usage JSON + exit 1", () => {
-    const r = run(["launch", "--agent-name", "repo-2063"], absentHerdr());
+    const r = run(
+      ["launch", "--multiplexer", "herdr", "--agent-name", "repo-2063"],
+      { herdr: absentHerdr() },
+    );
     expect(r.exitCode).toBe(1);
     expect(JSON.parse(r.stdout)).toMatchObject({
       ok: false,
@@ -97,34 +106,40 @@ describe("h2cv launch (#2063)", () => {
   });
   it("--agent-name を省けば pane id から生成した名前で起動する", () => {
     const r = run(
-      ["launch", "--cwd", "/wt/owner/repo/2520"],
-      launchableHerdr(),
+      ["launch", "--multiplexer", "herdr", "--cwd", "/wt/owner/repo/2520"],
+      { herdr: launchableHerdr() },
     );
     expect(r.exitCode).toBe(0);
     expect(JSON.parse(r.stdout)).toMatchObject({
       ok: true,
-      agentName: "h2cv-w1-p2k",
+      agentName: "claudepp-w1-p2k",
       pane: PANE,
     });
   });
   it("書式の壊れた --pane は herdr を叩かず usage で落ちる (#2520)", () => {
     const herdr = {
       ...launchableHerdr(),
-      probeServer: vi.fn(() => "up" as const),
+      probeServer: vi.fn(() => ({ status: "up" as const, stderr: "" })),
     };
-    const r = run(["launch", "--pane", "term_1"], herdr);
+    const r = run(["launch", "--multiplexer", "herdr", "--pane", "term_1"], {
+      herdr,
+    });
     expect(r.exitCode).toBe(1);
     expect(JSON.parse(r.stdout)).toMatchObject({ ok: false, error: "usage" });
     expect(JSON.parse(r.stdout).detail).toContain("w<N>:p<M>");
     expect(herdr.probeServer).not.toHaveBeenCalled();
   });
   it("--title は未知のオプションとして落ちる (#2369 で撤去)", () => {
-    const r = run([...LAUNCH_ARGV, "--title", "app#2369"], launchableHerdr());
+    const r = run([...LAUNCH_ARGV, "--title", "app#2369"], {
+      herdr: launchableHerdr(),
+    });
     expect(r.exitCode).toBe(1);
     expect(JSON.parse(r.stdout)).toMatchObject({ ok: false, error: "usage" });
   });
   it("positional は取らない (-- を忘れた argv を黙って捨てない)", () => {
-    const r = run([...LAUNCH_ARGV, "--model", "fable"], absentHerdr());
+    const r = run([...LAUNCH_ARGV, "--model", "fable"], {
+      herdr: absentHerdr(),
+    });
     expect(r.exitCode).toBe(1);
     expect(JSON.parse(r.stdout)).toMatchObject({ ok: false, error: "usage" });
   });
@@ -139,14 +154,25 @@ describe("h2cv launch (#2063)", () => {
     (_label, name) => {
       const herdr = {
         ...launchableHerdr(),
-        probeServer: vi.fn(() => "up" as const),
+        probeServer: vi.fn(() => ({ status: "up" as const, stderr: "" })),
         tabCreate: vi.fn(() => ({
           ok: true as const,
           tabId: "tab-1",
           paneId: PANE,
         })),
       };
-      const r = run(["launch", "--cwd", "/tmp", "--agent-name", name], herdr);
+      const r = run(
+        [
+          "launch",
+          "--multiplexer",
+          "herdr",
+          "--cwd",
+          "/tmp",
+          "--agent-name",
+          name,
+        ],
+        { herdr },
+      );
       expect(r.exitCode).toBe(1);
       expect(JSON.parse(r.stdout)).toMatchObject({ ok: false, error: "usage" });
       expect(JSON.parse(r.stdout).detail).toContain("--agent-name");
@@ -155,11 +181,19 @@ describe("h2cv launch (#2063)", () => {
     },
   );
   it("32 文字ちょうどの agent 名は通す (境界値)", () => {
-    const name = `h2cv-${"a".repeat(27)}`;
+    const name = `claudepp-${"a".repeat(23)}`;
     expect(name).toHaveLength(32);
     const r = run(
-      ["launch", "--cwd", "/tmp", "--agent-name", name],
-      launchableHerdr(),
+      [
+        "launch",
+        "--multiplexer",
+        "herdr",
+        "--cwd",
+        "/tmp",
+        "--agent-name",
+        name,
+      ],
+      { herdr: launchableHerdr() },
     );
     expect(r.exitCode).toBe(0);
     expect(JSON.parse(r.stdout)).toMatchObject({ ok: true, agentName: name });
@@ -167,7 +201,7 @@ describe("h2cv launch (#2063)", () => {
   it("--pane を受けたら tab を作らずその pane へ起動する", () => {
     const herdr = {
       ...launchableHerdr(),
-      probeServer: vi.fn(() => "up" as const),
+      probeServer: vi.fn(() => ({ status: "up" as const, stderr: "" })),
       tabCreate: vi.fn(() => ({
         ok: true as const,
         tabId: "tab-1",
@@ -176,8 +210,16 @@ describe("h2cv launch (#2063)", () => {
       agentStart: vi.fn(() => ({ ok: true as const, busyRetries: 0 })),
     };
     const r = run(
-      ["launch", "--pane", PANE, "--agent-name", "repo-2334"],
-      herdr,
+      [
+        "launch",
+        "--multiplexer",
+        "herdr",
+        "--pane",
+        PANE,
+        "--agent-name",
+        "repo-2334",
+      ],
+      { herdr },
     );
     expect(r.exitCode).toBe(0);
     expect(JSON.parse(r.stdout)).toMatchObject({ ok: true, pane: PANE });
@@ -194,7 +236,10 @@ describe("h2cv launch (#2063)", () => {
     ["どちらも無し", []],
   ])("起動先が排他 1 択にならない argv (%s) は usage で落ちる", (_l, flags) => {
     const herdr = { ...launchableHerdr(), tabCreate: vi.fn() };
-    const r = run(["launch", ...flags, "--agent-name", "a"], herdr);
+    const r = run(
+      ["launch", "--multiplexer", "herdr", ...flags, "--agent-name", "a"],
+      { herdr },
+    );
     expect(r.exitCode).toBe(1);
     expect(JSON.parse(r.stdout)).toMatchObject({ ok: false, error: "usage" });
     expect(JSON.parse(r.stdout).detail).toContain("--pane");
@@ -205,21 +250,23 @@ describe("h2cv launch (#2063)", () => {
       ...launchableHerdr(),
       tabCreate: () => ({ ok: false as const, stderr: "no tab" }),
     };
-    const r = run(LAUNCH_ARGV, herdr);
+    const r = run(LAUNCH_ARGV, { herdr });
     expect(r.exitCode).toBe(1);
     expect(JSON.parse(r.stdout)).toMatchObject({
       ok: false,
       error: "tab-create-failed",
       cwd: "/wt/owner/repo/2063",
-      hint: "h2cv explain launch-sequence",
+      hint: "claudepp explain launch-sequence",
     });
     expect(r.stderr).toContain("tab-create-failed");
     expect(r.stderr!.split("\n")).toHaveLength(1);
   });
 });
-describe("h2cv send", () => {
+describe("claudepp send", () => {
   it("submit 成立で ok:true + attempts / trace の JSON を返す", () => {
-    const r = run(["send", "--pane", PANE, "hello world"], liveHerdr());
+    const r = run(["send", "--pane", PANE, "hello world"], {
+      herdr: liveHerdr(),
+    });
     expect(r.exitCode).toBe(0);
     expect(JSON.parse(r.stdout)).toMatchObject({
       ok: true,
@@ -235,7 +282,7 @@ describe("h2cv send", () => {
     });
   });
   it("宛先を解決できなければ agent-vanished + exit 1", () => {
-    const r = run(["send", "--pane", PANE, "hello"], absentHerdr());
+    const r = run(["send", "--pane", PANE, "hello"], { herdr: absentHerdr() });
     expect(r.exitCode).toBe(1);
     expect(JSON.parse(r.stdout)).toMatchObject({
       ok: false,
@@ -246,7 +293,9 @@ describe("h2cv send", () => {
     expect(r.stderr).toContain("agent-vanished — stage=alive");
   });
   it("submit を確認できなければ send-unverified + 終端スナップショット一式を返す (#1864)", () => {
-    const r = run(["send", "--pane", PANE, "hello"], unverifiedHerdr());
+    const r = run(["send", "--pane", PANE, "hello"], {
+      herdr: unverifiedHerdr(),
+    });
     expect(r.exitCode).toBe(1);
     expect(JSON.parse(r.stdout)).toMatchObject({
       ok: false,
@@ -263,18 +312,19 @@ describe("h2cv send", () => {
     expect(r.stderr!.split("\n")).toHaveLength(1);
   });
   it("引数不足は stdout の usage JSON + exit 1", () => {
-    const r = run(["send", "--pane", PANE], absentHerdr());
+    const r = run(["send", "--pane", PANE], { herdr: absentHerdr() });
     expect(r.exitCode).toBe(1);
     expect(JSON.parse(r.stdout)).toMatchObject({
       ok: false,
       error: "usage",
-      detail: "send takes (--pane <paneId> | --agent-name <name>) <text>",
+      detail:
+        "send takes (--pane <paneId> | --agent-name <name> | --block <block>) <text>",
     });
     expect(r.stderr).toContain("send takes");
   });
   it("宛先を positional で渡したら herdr を叩かずに usage で落ちる (#2520)", () => {
     const herdr = liveHerdr();
-    const r = run(["send", PANE, "hello"], herdr);
+    const r = run(["send", PANE, "hello"], { herdr });
     expect(r.exitCode).toBe(1);
     expect(JSON.parse(r.stdout)).toMatchObject({ ok: false, error: "usage" });
     expect(JSON.parse(r.stdout).detail).toContain("--pane");
@@ -288,7 +338,7 @@ describe("h2cv send", () => {
     "書式の壊れた --pane (%s) は herdr を叩かずに usage で落ちる",
     (_l, pane) => {
       const herdr = liveHerdr();
-      const r = run(["send", "--pane", pane, "hello"], herdr);
+      const r = run(["send", "--pane", pane, "hello"], { herdr });
       expect(r.exitCode).toBe(1);
       expect(JSON.parse(r.stdout)).toMatchObject({ ok: false, error: "usage" });
       expect(JSON.parse(r.stdout).detail).toContain("w<N>:p<M>");
@@ -296,7 +346,9 @@ describe("h2cv send", () => {
     },
   );
   it("番号に大文字を含む pane id を受理する", () => {
-    const r = run(["send", "--pane", "w1:p2K", "hello"], liveHerdr());
+    const r = run(["send", "--pane", "w1:p2K", "hello"], {
+      herdr: liveHerdr(),
+    });
     expect(r.exitCode).toBe(0);
     expect(JSON.parse(r.stdout)).toMatchObject({ ok: true, target: "w1:p2K" });
   });
@@ -305,7 +357,7 @@ describe("h2cv send", () => {
     ["どちらも無し", []],
   ])("宛先が排他 1 択にならない argv (%s) は usage で落ちる", (_l, flags) => {
     const herdr = liveHerdr();
-    const r = run(["send", ...flags, "hello"], herdr);
+    const r = run(["send", ...flags, "hello"], { herdr });
     expect(r.exitCode).toBe(1);
     expect(JSON.parse(r.stdout)).toMatchObject({ ok: false, error: "usage" });
     expect(JSON.parse(r.stdout).detail).toContain("--agent-name");
@@ -313,14 +365,14 @@ describe("h2cv send", () => {
   });
   it("--agent-name は agent get 1 回で pane id へ畳んでから撃つ", () => {
     const herdr = liveHerdr();
-    const r = run(["send", "--agent-name", AGENT_NAME, "hello"], herdr);
+    const r = run(["send", "--agent-name", AGENT_NAME, "hello"], { herdr });
     expect(r.exitCode).toBe(0);
     expect(JSON.parse(r.stdout)).toMatchObject({ ok: true, target: PANE });
     expect(herdr.agentGet).toHaveBeenCalledWith(AGENT_NAME);
   });
   it("--agent-name を引けなければ agent-vanished (何も撃たない)", () => {
     const herdr = absentHerdr();
-    const r = run(["send", "--agent-name", AGENT_NAME, "hello"], herdr);
+    const r = run(["send", "--agent-name", AGENT_NAME, "hello"], { herdr });
     expect(r.exitCode).toBe(1);
     expect(JSON.parse(r.stdout)).toMatchObject({
       ok: false,
@@ -345,9 +397,9 @@ function boxClearedUnverifiedHerdr() {
     agentExplain: () => DETECTION,
   };
 }
-describe("h2cv send (ターンを始めないコマンド)", () => {
+describe("claudepp send (ターンを始めないコマンド)", () => {
   it("box クリアの確認で ok:true + evidence を返す", () => {
-    const r = run(["send", "--pane", PANE, "/clear"], liveHerdr());
+    const r = run(["send", "--pane", PANE, "/clear"], { herdr: liveHerdr() });
     expect(r.exitCode).toBe(0);
     expect(JSON.parse(r.stdout)).toMatchObject({
       ok: true,
@@ -359,13 +411,15 @@ describe("h2cv send (ターンを始めないコマンド)", () => {
   it("撃った後に claude が居なくなった場合は evidence=herdr-agent-gone で ok:true (#1916)", () => {
     let exited = false;
     const r = run(["send", "--pane", PANE, "/exit"], {
-      ...liveHerdr(),
-      paneRun: () => {
-        exited = true;
+      herdr: {
+        ...liveHerdr(),
+        paneRun: () => {
+          exited = true;
+        },
+        ...fixedBox(() => (exited ? null : "")),
+        agentGet: () =>
+          exited ? null : { pane_id: PANE, terminal_id: PANE, agent: "claude" },
       },
-      ...fixedBox(() => (exited ? null : "")),
-      agentGet: () =>
-        exited ? null : { pane_id: PANE, terminal_id: PANE, agent: "claude" },
     });
     expect(r.exitCode).toBe(0);
     expect(JSON.parse(r.stdout)).toMatchObject({
@@ -375,10 +429,9 @@ describe("h2cv send (ターンを始めないコマンド)", () => {
     });
   });
   it("submit を確認できなければ working 検証と同じ形の失敗 JSON を返す (#1884)", () => {
-    const r = run(
-      ["send", "--pane", PANE, "/exit"],
-      boxClearedUnverifiedHerdr(),
-    );
+    const r = run(["send", "--pane", PANE, "/exit"], {
+      herdr: boxClearedUnverifiedHerdr(),
+    });
     expect(r.exitCode).toBe(1);
     expect(JSON.parse(r.stdout)).toMatchObject({
       ok: false,
@@ -401,7 +454,7 @@ describe("h2cv send (ターンを始めないコマンド)", () => {
     expect(r.stderr!.split("\n")).toHaveLength(1);
   });
   it("宛先を解決できなければ agent-vanished + attempts / trace を返す", () => {
-    const r = run(["send", "--pane", PANE, "/exit"], absentHerdr());
+    const r = run(["send", "--pane", PANE, "/exit"], { herdr: absentHerdr() });
     expect(r.exitCode).toBe(1);
     expect(JSON.parse(r.stdout)).toMatchObject({
       ok: false,
@@ -412,7 +465,9 @@ describe("h2cv send (ターンを始めないコマンド)", () => {
     });
   });
   it("ターンを始めるスラッシュコマンドは working 検証のまま", () => {
-    const r = run(["send", "--pane", PANE, "/my-skill 1"], liveHerdr());
+    const r = run(["send", "--pane", PANE, "/my-skill 1"], {
+      herdr: liveHerdr(),
+    });
     expect(r.exitCode).toBe(0);
     expect(JSON.parse(r.stdout)).toMatchObject({
       ok: true,
@@ -422,7 +477,7 @@ describe("h2cv send (ターンを始めないコマンド)", () => {
     });
   });
   it("撤去した slash サブコマンドは unknown subcommand になる", () => {
-    const r = run(["slash", "--pane", PANE, "/exit"], absentHerdr());
+    const r = run(["slash", "--pane", PANE, "/exit"], { herdr: absentHerdr() });
     expect(r.exitCode).toBe(1);
     expect(JSON.parse(r.stdout)).toMatchObject({
       ok: false,
@@ -431,18 +486,17 @@ describe("h2cv send (ターンを始めないコマンド)", () => {
     });
   });
 });
-describe("h2cv wait-input-ready", () => {
+describe("claudepp wait-input-ready", () => {
   it("関門を通れば ok:true + ms を返す", () => {
-    const r = run(["wait-input-ready", "--pane", PANE], liveHerdr());
+    const r = run(["wait-input-ready", "--pane", PANE], { herdr: liveHerdr() });
     expect(r.exitCode).toBe(0);
     expect(JSON.parse(r.stdout)).toMatchObject({ ok: true, target: PANE });
   });
   it("idle を確認できなければ not-ready + stage を返す", () => {
     const herdr = { ...liveHerdr(), waitIdle: () => false };
-    const r = run(
-      ["wait-input-ready", "--pane", PANE, "--timeout", "1000"],
+    const r = run(["wait-input-ready", "--pane", PANE, "--timeout", "1000"], {
       herdr,
-    );
+    });
     expect(r.exitCode).toBe(1);
     expect(JSON.parse(r.stdout)).toMatchObject({
       ok: false,
@@ -460,14 +514,14 @@ describe("h2cv wait-input-ready", () => {
     };
     const r = run(
       ["wait-input-ready", "--pane", PANE, "--detect-interstitial"],
-      herdr,
+      { herdr },
     );
     expect(r.exitCode).toBe(1);
     expect(JSON.parse(r.stdout)).toMatchObject({
       ok: false,
       error: "untrusted-workspace",
       stage: "dialog",
-      hint: "h2cv explain input-ready",
+      hint: "claudepp explain input-ready",
     });
     expect(JSON.parse(r.stdout).message).toContain("hasTrustDialogAccepted");
     expect(agentSendKeys).not.toHaveBeenCalled();
@@ -478,10 +532,9 @@ describe("h2cv wait-input-ready", () => {
       waitIdle: () => false,
       agentExplain: () => DETECTION,
     };
-    const r = run(
-      ["wait-input-ready", "--pane", PANE, "--timeout", "1000"],
+    const r = run(["wait-input-ready", "--pane", PANE, "--timeout", "1000"], {
       herdr,
-    );
+    });
     expect(JSON.parse(r.stdout).detection).toEqual(DETECTION);
     expect(r.stderr).not.toContain("live_blocked_form");
     expect(r.stderr).toContain("jq .detection");
@@ -489,7 +542,7 @@ describe("h2cv wait-input-ready", () => {
   it("宛先を positional で渡したら herdr を叩かずに usage で落ちる (#2520)", () => {
     const waitIdle = vi.fn(() => true);
     const herdr = { ...liveHerdr(), waitIdle };
-    const r = run(["wait-input-ready", PANE], herdr);
+    const r = run(["wait-input-ready", PANE], { herdr });
     expect(r.exitCode).toBe(1);
     expect(JSON.parse(r.stdout)).toMatchObject({ ok: false, error: "usage" });
     expect(JSON.parse(r.stdout).detail).toContain("--pane");
@@ -497,16 +550,15 @@ describe("h2cv wait-input-ready", () => {
   });
   it("--agent-name も send と同じく pane id へ畳んでから関門へ入る (#2520)", () => {
     const herdr = liveHerdr();
-    const r = run(["wait-input-ready", "--agent-name", AGENT_NAME], herdr);
+    const r = run(["wait-input-ready", "--agent-name", AGENT_NAME], { herdr });
     expect(r.exitCode).toBe(0);
     expect(JSON.parse(r.stdout)).toMatchObject({ ok: true, target: PANE });
     expect(herdr.agentGet).toHaveBeenCalledWith(AGENT_NAME);
   });
   it("--agent-name を引けなければ agent-vanished (#2520)", () => {
-    const r = run(
-      ["wait-input-ready", "--agent-name", AGENT_NAME],
-      absentHerdr(),
-    );
+    const r = run(["wait-input-ready", "--agent-name", AGENT_NAME], {
+      herdr: absentHerdr(),
+    });
     expect(r.exitCode).toBe(1);
     expect(JSON.parse(r.stdout)).toMatchObject({
       ok: false,
@@ -515,13 +567,15 @@ describe("h2cv wait-input-ready", () => {
     });
   });
   it("未知フラグは Node のスタックトレースにせず usage JSON に畳む", () => {
-    const r = run(["wait-input-ready", "--pane", PANE, "--bogus"], liveHerdr());
+    const r = run(["wait-input-ready", "--pane", PANE, "--bogus"], {
+      herdr: liveHerdr(),
+    });
     expect(r.exitCode).toBe(1);
     expect(JSON.parse(r.stdout)).toMatchObject({ ok: false, error: "usage" });
     expect(JSON.parse(r.stdout).detail).toContain("--bogus");
   });
 });
-describe("h2cv usage", () => {
+describe("claudepp usage", () => {
   it("--help は JSON のコマンドカタログを stdout に出して exit 0", () => {
     const r = run(["--help"]);
     const catalog = JSON.parse(r.stdout);
@@ -555,7 +609,7 @@ describe("h2cv usage", () => {
     expect(r.stderr).toContain("unknown subcommand");
   });
 });
-describe("h2cv explain (#1826)", () => {
+describe("claudepp explain (#1826)", () => {
   it("引数なしはトピック一覧 + usage を exit 0 で返す", () => {
     const r = run(["explain"]);
     const out = JSON.parse(r.stdout);
@@ -564,7 +618,7 @@ describe("h2cv explain (#1826)", () => {
     expect(out.topics.map((t: { topic: string }) => t.topic)).toEqual(
       Object.keys(TOPICS),
     );
-    expect(out.usage).toContain("h2cv explain");
+    expect(out.usage).toContain("claudepp explain");
   });
   it("トピック名で本文と判断表を返す", () => {
     const r = run(["explain", "send-protocol"]);
@@ -595,7 +649,7 @@ describe("h2cv explain (#1826)", () => {
     expect(out.topics).toHaveLength(Object.keys(TOPICS).length);
   });
 });
-describe("h2cv output contract (#1823)", () => {
+describe("claudepp output contract (#1823)", () => {
   const notReady = () => ({ ...liveHerdr(), waitIdle: () => false });
   const cases: {
     name: string;
@@ -652,6 +706,12 @@ describe("h2cv output contract (#1823)", () => {
       name: "send agent-vanished",
       argv: ["send", "--pane", PANE, "hi"],
       herdr: absentHerdr,
+      ok: false,
+    },
+    {
+      name: "send agent-vanished-after-enter",
+      argv: ["send", "--pane", PANE, "hi"],
+      herdr: () => ({ ...liveHerdr(), ...herdrVanishingAfterEnter(PANE) }),
       ok: false,
     },
     {
@@ -757,7 +817,7 @@ describe("h2cv output contract (#1823)", () => {
     { name: "explain 未知 topic", argv: ["explain", "bogus"], ok: false },
   ];
   function runCase(argv: string[], herdr?: () => HerdrPort) {
-    return run(argv, (herdr ?? absentHerdr)());
+    return run(argv, { herdr: (herdr ?? absentHerdr)() });
   }
   it.each(cases)(
     "$name の stdout は 1 個の pretty JSON",
@@ -804,6 +864,6 @@ describe("h2cv output contract (#1823)", () => {
   it("usage は回復手段 (recovery) と学習経路 (hint) を別フィールドで持つ", () => {
     const payload = JSON.parse(run(["frobnicate"]).stdout);
     expect(payload.recovery).toContain("--help");
-    expect(payload.hint).toBe("h2cv explain output-contract");
+    expect(payload.hint).toBe("claudepp explain output-contract");
   });
 });

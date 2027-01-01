@@ -1,12 +1,13 @@
-import type { HerdrPort } from "./launcher.js";
+import type { HerdrPort } from "./herdr-adapter.js";
 import type { SessionTimings } from "./timings.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fakeLaunchPort, fakeSendPort } from "./__tests__/fakes.js";
+import { herdrMultiplexerPort } from "./herdr-multiplexer-port.js";
 import { AgentLauncher } from "./launcher.js";
 
 const { sleeps } = vi.hoisted(() => ({ sleeps: [] as number[] }));
-vi.mock("./herdr-adapter.js", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("./herdr-adapter.js")>()),
+vi.mock("./command-exec.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./command-exec.js")>()),
   sleepSync: (ms: number) => {
     sleeps.push(ms);
   },
@@ -54,7 +55,7 @@ function readinessHerdr(opts: {
   } satisfies HerdrPort;
 }
 const launcher = (herdr: HerdrPort) =>
-  new AgentLauncher(herdr, { timings: TEST_TIMINGS });
+  new AgentLauncher(herdrMultiplexerPort(herdr), { timings: TEST_TIMINGS });
 function fakeClock(): {
   advance: (ms: number) => void;
 } {
@@ -79,7 +80,7 @@ describe("AgentLauncher.waitReadiness", () => {
     let reads = 0;
     const herdr = readinessHerdr({ box: () => (++reads < 3 ? null : "") });
     const result = launcher(herdr).waitReadiness(PANE);
-    expect(result).toMatchObject({ ok: true, pane: PANE });
+    expect(result).toMatchObject({ ok: true });
     expect(result.trace.map((e) => e.stage)).toEqual([
       "agent",
       "idle",
@@ -120,7 +121,7 @@ describe("AgentLauncher.waitReadiness", () => {
       ok: false,
       kind: "launch-timeout",
       stage: "box",
-      paneTail: "画面はまだ何も描かれていない",
+      visibleScreen: "画面はまだ何も描かれていない",
     });
   });
   it("agent が消えたら agent-vanished を返す (#2507 で session-disappeared から統合)", () => {

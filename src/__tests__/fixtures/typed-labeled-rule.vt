@@ -1,0 +1,23 @@
+[0m[38;5;15m.bashrc elapsed time: 757.9ms[0m
+direnv: loading ~/worktree/you/services/myrepo-4653/myrepo/.envrc
+direnv: loading ~/worktree/you/services/myrepo-4653/.envrc
+direnv: export +AWS_PROFILE +BASHLOG_FILE +CLOUDSDK_CONFIG +CLOUDSDK_CORE_ACCOUN
+T +CLOUDSDK_CORE_PROJECT +GAR_IMAGE_TAG +GCP_DEFAULT_REGION +GCP_DOCKER_REPOS +G
+CP_PROJECT_ID +GOOGLE_CREDENTIALS +IMAGE_NAME +TF_VAR_gcp_project_id
+[0m[38;2;215;119;87m ▐[0m[38;2;215;119;87m[48;2;0;0;0m▛███▛█[3C[0m[1mClaude[1CCode[1C[0m[38;2;153;153;153mv2.1.340[0m
+[0m[38;2;215;119;87m▝▜[0m[38;2;215;119;87m[48;2;0;0;0m█████[0m[38;2;215;119;87m█▀[2C[0m[38;2;153;153;153mOpus[1C5.5[1C·[1CClaude[1CUltra[0m
+[0m[38;2;215;119;87m ▝▝[3C▝▝[3C[0m[38;2;153;153;153m~/worktree/you/services/myrepo-4653/myrepo[0m
+
+
+  /remote-control is active[0m[38;2;153;153;153m · Continue here, on your phone, or at [0m
+  [0m[38;2;153;153;153m]8;id=link;https://claude.ai/code/session_0000000000000000000000\https://claude.ai/code/session_0000000000000000000000[0m
+
+[0m[38;2;136;136;136m]8;;\───────────────────────────────────────────────────────────────────── rexprobe ─[0m
+❯ -n hello
+[0m[38;2;136;136;136m────────────────────────────────────────────────────────────────────────────────[0m
+[2C[0m[38;5;30mdevbox[0m[38;5;188m:[0m[38;5;155mmyrepo-4653/myrepo[0m[38;5;188m#[0m[38;5;111m⎇ wt/myrepo-4653[0m[38;5;188m([0m[38;5;155m+0[0m[38;5;188m/[0m[38;5;203m-0[0m[38;5;188m)[21C[0m[38;2;78;186;101m]8;id=link;https://claude.ai/code/session_0000000000000000000000?from=cli\/rc[0m
+[2C[0m[38;5;178m]8;;\Opus 5.5[0m[38;5;188m ([0m[38;5;96mmedium[0m[38;5;188m)[0m[38;5;59m | [0m[38;5;80mCtx:0.0%[0m[38;5;59m | [0m[38;5;203mSkill:none[0m
+[2C[0m[38;2;255;107;128m⏵⏵[1Cbypass[1Cpermissions[1Con[0m[38;2;153;153;153m (shift+tab[1Cto[1Ccycle)[0m
+
+
+

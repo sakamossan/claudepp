@@ -1,7 +1,7 @@
 {
-  "name": "h2cv",
-  "version": "0.5.10",
-  "description": "Launch interactive Claude Code sessions from the command line, without `claude -p`.",
+  "name": "claudepp",
+  "version": "0.6.0",
+  "description": "Unofficial tool that launches interactive Claude Code sessions from the command line, without `claude -p`. Not affiliated with Anthropic.",
   "type": "module",
   "license": "MIT",
   "engines": {
@@ -9,10 +9,10 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/sakamossan/h2cv.git"
+    "url": "git+https://github.com/sakamossan/claudepp.git"
   },
   "bin": {
-    "h2cv": "./dist/bin/h2cv.js"
+    "claudepp": "./dist/bin/claudepp.js"
   },
   "files": [
     "dist"
@@ -28,6 +28,6 @@
     "@types/node": "26.6.6",
     "tsx": "4.23.15",
     "typescript": "5.9.3",
-    "vitest": "5.1.0"
+    "vitest": "5.1.1"
   }
 }

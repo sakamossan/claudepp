@@ -1,0 +1,1472 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`CLI のシナリオ > launch: claude が何も報告しない 1`] = `
+{
+  "argv": [
+    "1 x ["--autostart=false","run","-s","main","--interactive","--label","issue-1","-c","/work/repo","--focus=false","--json","--","claude"]",
+    "300 x ["--autostart=false","block","call","-b","target-1","program_status"]",
+    "1 x ["--autostart=false","block","call","-b","target-1","size"]",
+    "1 x ["--autostart=false","block","call","-b","target-1","format","{\\"format\\":\\"vt\\"}"]",
+  ],
+  "exitCode": 1,
+  "json": {
+    "block": "target-1",
+    "error": "launch-timeout",
+    "ok": false,
+    "stage": "agent",
+    "timeoutMs": 300000,
+    "trace": [
+      {
+        "ms": 0,
+        "result": "ok",
+        "stage": "run",
+      },
+      {
+        "ms": 300000,
+        "result": "timeout",
+        "stage": "agent",
+      },
+    ],
+    "visibleScreen": "
+────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────
+  status
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+",
+  },
+}
+`;
+
+exports[`CLI のシナリオ > launch: server に接続できない 1`] = `
+{
+  "argv": [
+    "1 x ["--autostart=false","run","-s","main","--interactive","--label","issue-1","-c","/work/repo","--focus=false","--json","--","claude"]",
+  ],
+  "exitCode": 1,
+  "json": {
+    "error": "server-down",
+    "message": "No rex server is reachable. Start one with \`rex server start\` (or whatever keeps it resident on your host), then fire again (this layer does not start servers).",
+    "ok": false,
+    "stage": "run",
+    "stderr": "no server",
+    "trace": [
+      {
+        "ms": 0,
+        "result": "failed",
+        "stage": "run",
+      },
+    ],
+  },
+}
+`;
+
+exports[`CLI のシナリオ > launch: セッションが無い 1`] = `
+{
+  "argv": [
+    "1 x ["--autostart=false","run","-s","main","--interactive","--label","issue-1","-c","/work/repo","--focus=false","--json","--","claude"]",
+  ],
+  "exitCode": 1,
+  "json": {
+    "cwd": "/work/repo",
+    "error": "start-failed",
+    "label": "issue-1",
+    "ok": false,
+    "session": "main",
+    "stage": "run",
+    "stderr": "not found",
+    "trace": [
+      {
+        "ms": 0,
+        "result": "failed",
+        "stage": "run",
+      },
+    ],
+  },
+}
+`;
+
+exports[`CLI のシナリオ > launch: ブロックがすぐ消える 1`] = `
+{
+  "argv": [
+    "1 x ["--autostart=false","run","-s","main","--interactive","--label","issue-1","-c","/work/repo","--focus=false","--json","--","claude"]",
+    "1 x ["--autostart=false","block","call","-b","target-1","program_status"]",
+  ],
+  "exitCode": 1,
+  "json": {
+    "block": "target-1",
+    "error": "agent-vanished",
+    "ok": false,
+    "stage": "agent",
+    "trace": [
+      {
+        "ms": 0,
+        "result": "ok",
+        "stage": "run",
+      },
+      {
+        "ms": 0,
+        "result": "gone",
+        "stage": "agent",
+      },
+    ],
+  },
+}
+`;
+
+exports[`CLI のシナリオ > launch: 未 trust の workspace 1`] = `
+{
+  "argv": [
+    "1 x ["--autostart=false","run","-s","main","--interactive","--label","issue-1","-c","/work/repo","--focus=false","--json","--","claude"]",
+    "3 x ["--autostart=false","block","call","-b","target-1","program_status"]",
+    "1 x ["--autostart=false","block","call","-b","target-1","size"]",
+    "1 x ["--autostart=false","block","call","-b","target-1","format","{\\"format\\":\\"vt\\"}"]",
+    "1 x ["--autostart=false","block","call","-b","target-1","program_status"]",
+    "1 x ["--autostart=false","block","call","-b","target-1","size"]",
+    "1 x ["--autostart=false","block","call","-b","target-1","format","{\\"format\\":\\"vt\\"}"]",
+  ],
+  "exitCode": 1,
+  "json": {
+    "block": "target-1",
+    "error": "untrusted-workspace",
+    "message": "claude asked whether this workspace is trusted, and its default choice is \`No, exit\`, so pressing Enter would have terminated the session instead of answering the question. Nothing was pressed and the session is still up. Granting trust is not this layer's call: either run claude once in that directory yourself and accept the dialog, or set \`projects[<path>].hasTrustDialogAccepted\` to true in \`~/.claude.json\`. Note that claude decides trust per git repository, so a linked worktree inherits it from the repository it was created from.",
+    "ok": false,
+    "programStatus": {
+      "app": "claude-code",
+      "state": "blocked",
+    },
+    "stage": "dialog",
+    "trace": [
+      {
+        "ms": 0,
+        "result": "ok",
+        "stage": "run",
+      },
+      {
+        "ms": 0,
+        "result": "ok",
+        "stage": "agent",
+      },
+      {
+        "ms": 0,
+        "result": "ok",
+        "stage": "idle",
+      },
+      {
+        "ms": 0,
+        "result": "fail-closed",
+        "stage": "dialog",
+      },
+    ],
+    "visibleScreen": "Quick safety check: Is this a project you created or one you trust?
+────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────
+  status
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+",
+  },
+}
+`;
+
+exports[`CLI のシナリオ > launch: 本文の送信中にブロックが消える 1`] = `
+{
+  "argv": [
+    "1 x ["--autostart=false","run","-s","main","--interactive","--label","issue-1","-c","/work/repo","--focus=false","--json","--","claude"]",
+    "3 x ["--autostart=false","block","call","-b","target-1","program_status"]",
+    "1 x ["--autostart=false","block","call","-b","target-1","size"]",
+    "1 x ["--autostart=false","block","call","-b","target-1","format","{\\"format\\":\\"vt\\"}"]",
+    "1 x ["--autostart=false","block","call","-b","target-1","program_status"]",
+    "1 x ["--autostart=false","block","call","-b","target-1","size"]",
+    "1 x ["--autostart=false","block","call","-b","target-1","format","{\\"format\\":\\"vt\\"}"]",
+    "1 x ["--autostart=false","block","call","-b","target-1","program_status"]",
+    "1 x ["--autostart=false","block","call","-b","target-1","size"]",
+    "1 x ["--autostart=false","block","call","-b","target-1","format","{\\"format\\":\\"vt\\"}"]",
+    "1 x ["--autostart=false","send","-b","target-1","--","hello"]",
+    "1 x ["--autostart=false","block","call","-b","target-1","size"]",
+    "1 x ["--autostart=false","block","call","-b","target-1","format","{\\"format\\":\\"vt\\"}"]",
+    "1 x ["--autostart=false","send-key","-b","target-1","enter"]",
+    "2 x ["--autostart=false","block","call","-b","target-1","program_status"]",
+  ],
+  "exitCode": 1,
+  "json": {
+    "attempts": 2,
+    "block": "target-1",
+    "error": "agent-vanished-after-enter",
+    "message": "The target disappeared after Enter was pressed, before the submit could be verified. The prompt may have been accepted, so check whether it ran before sending it again.",
+    "ok": false,
+    "stage": "alive",
+    "trace": [
+      {
+        "ms": 0,
+        "result": "ok",
+        "stage": "run",
+      },
+      {
+        "ms": 0,
+        "result": "ok",
+        "stage": "agent",
+      },
+      {
+        "ms": 0,
+        "result": "ok",
+        "stage": "idle",
+      },
+      {
+        "ms": 0,
+        "result": "ok",
+        "stage": "box",
+      },
+      {
+        "ms": 0,
+        "result": "ok",
+        "stage": "rc",
+      },
+      {
+        "attempt": 1,
+        "ms": 0,
+        "result": "ok",
+        "stage": "alive",
+      },
+      {
+        "attempt": 1,
+        "ms": 0,
+        "result": "ok",
+        "stage": "box",
+      },
+      {
+        "attempt": 1,
+        "ms": 0,
+        "result": "ok",
+        "stage": "type",
+      },
+      {
+        "attempt": 1,
+        "ms": 0,
+        "result": "timeout",
+        "stage": "enter",
+      },
+      {
+        "attempt": 2,
+        "ms": 0,
+        "result": "gone",
+        "stage": "alive",
+      },
+    ],
+  },
+}
+`;
+
+exports[`CLI のシナリオ > launch: 本文を送る 1`] = `
+{
+  "argv": [
+    "1 x ["--autostart=false","run","-s","main","--interactive","--label","issue-1","-c","/work/repo","--focus=false","--json","--","claude"]",
+    "3 x ["--autostart=false","block","call","-b","target-1","program_status"]",
+    "1 x ["--autostart=false","block","call","-b","target-1","size"]",
+    "1 x ["--autostart=false","block","call","-b","target-1","format","{\\"format\\":\\"vt\\"}"]",
+    "1 x ["--autostart=false","block","call","-b","target-1","program_status"]",
+    "1 x ["--autostart=false","block","call","-b","target-1","size"]",
+    "1 x ["--autostart=false","block","call","-b","target-1","format","{\\"format\\":\\"vt\\"}"]",
+    "1 x ["--autostart=false","block","call","-b","target-1","program_status"]",
+    "1 x ["--autostart=false","block","call","-b","target-1","size"]",
+    "1 x ["--autostart=false","block","call","-b","target-1","format","{\\"format\\":\\"vt\\"}"]",
+    "1 x ["--autostart=false","send","-b","target-1","--","hello\\nworld"]",
+    "1 x ["--autostart=false","block","call","-b","target-1","size"]",
+    "1 x ["--autostart=false","block","call","-b","target-1","format","{\\"format\\":\\"vt\\"}"]",
+    "1 x ["--autostart=false","send-key","-b","target-1","enter"]",
+    "1 x ["--autostart=false","block","call","-b","target-1","program_status"]",
+  ],
+  "exitCode": 0,
+  "json": {
+    "attempts": 1,
+    "block": "target-1",
+    "ok": true,
+    "promptSent": true,
+    "readyMs": 0,
+    "trace": [
+      {
+        "ms": 0,
+        "result": "ok",
+        "stage": "run",
+      },
+      {
+        "ms": 0,
+        "result": "ok",
+        "stage": "agent",
+      },
+      {
+        "ms": 0,
+        "result": "ok",
+        "stage": "idle",
+      },
+      {
+        "ms": 0,
+        "result": "ok",
+        "stage": "box",
+      },
+      {
+        "ms": 0,
+        "result": "ok",
+        "stage": "rc",
+      },
+      {
+        "attempt": 1,
+        "ms": 0,
+        "result": "ok",
+        "stage": "alive",
+      },
+      {
+        "attempt": 1,
+        "ms": 0,
+        "result": "ok",
+        "stage": "box",
+      },
+      {
+        "attempt": 1,
+        "ms": 0,
+        "result": "ok",
+        "stage": "type",
+      },
+      {
+        "attempt": 1,
+        "ms": 0,
+        "result": "ok",
+        "stage": "enter",
+      },
+    ],
+  },
+}
+`;
+
+exports[`CLI のシナリオ > launch: 起動だけ 1`] = `
+{
+  "argv": [
+    "1 x ["--autostart=false","run","-s","main","--interactive","--label","issue-1","-c","/work/repo","--focus=false","--json","--","claude","--model","opus"]",
+    "3 x ["--autostart=false","block","call","-b","target-1","program_status"]",
+    "1 x ["--autostart=false","block","call","-b","target-1","size"]",
+    "1 x ["--autostart=false","block","call","-b","target-1","format","{\\"format\\":\\"vt\\"}"]",
+    "1 x ["--autostart=false","block","call","-b","target-1","program_status"]",
+    "1 x ["--autostart=false","block","call","-b","target-1","size"]",
+    "1 x ["--autostart=false","block","call","-b","target-1","format","{\\"format\\":\\"vt\\"}"]",
+  ],
+  "exitCode": 0,
+  "json": {
+    "block": "target-1",
+    "ok": true,
+    "promptSent": false,
+    "readyMs": 0,
+    "trace": [
+      {
+        "ms": 0,
+        "result": "ok",
+        "stage": "run",
+      },
+      {
+        "ms": 0,
+        "result": "ok",
+        "stage": "agent",
+      },
+      {
+        "ms": 0,
+        "result": "ok",
+        "stage": "idle",
+      },
+      {
+        "ms": 0,
+        "result": "ok",
+        "stage": "box",
+      },
+      {
+        "ms": 0,
+        "result": "ok",
+        "stage": "rc",
+      },
+    ],
+  },
+}
+`;
+
+exports[`CLI のシナリオ > self-send --watch: /rename と /exit 1`] = `
+{
+  "argv": [
+    "1 x ["--autostart=false","block","call","-b","target-1","program_status"]",
+    "1 x ["--autostart=false","block","call","-b","target-1","size"]",
+    "1 x ["--autostart=false","block","call","-b","target-1","format","{\\"format\\":\\"vt\\"}"]",
+    "1 x ["--autostart=false","block","call","-b","target-1","program_status"]",
+    "1 x ["--autostart=false","block","call","-b","target-1","size"]",
+    "1 x ["--autostart=false","block","call","-b","target-1","format","{\\"format\\":\\"vt\\"}"]",
+    "1 x ["--autostart=false","send","-b","target-1","--","/rename x "]",
+    "1 x ["--autostart=false","send-key","-b","target-1","enter"]",
+    "1 x ["--autostart=false","block","call","-b","target-1","size"]",
+    "1 x ["--autostart=false","block","call","-b","target-1","format","{\\"format\\":\\"vt\\"}"]",
+    "1 x ["--autostart=false","block","call","-b","target-1","program_status"]",
+    "1 x ["--autostart=false","block","call","-b","target-1","size"]",
+    "1 x ["--autostart=false","block","call","-b","target-1","format","{\\"format\\":\\"vt\\"}"]",
+    "1 x ["--autostart=false","send","-b","target-1","--","/exit "]",
+    "1 x ["--autostart=false","send-key","-b","target-1","enter"]",
+    "31 x ["--autostart=false","block","call","-b","target-1","size"]",
+    "1 x ["--autostart=false","block","call","-b","target-1","program_status"]",
+  ],
+  "exitCode": 0,
+  "json": {
+    "block": "target-1",
+    "ok": true,
+    "prompts": [
+      "/rename x",
+      "/exit",
+    ],
+    "sent": [
+      {
+        "evidence": "claude-box-cleared",
+        "prompt": "/rename x",
+      },
+      {
+        "evidence": "rex-program-gone",
+        "prompt": "/exit",
+      },
+    ],
+  },
+}
+`;
+
+exports[`CLI のシナリオ > self-send --watch: ターンが明けない 1`] = `
+{
+  "argv": [
+    "3120 x ["--autostart=false","block","call","-b","target-1","program_status"]",
+    "1 x ["--autostart=false","block","call","-b","target-1","size"]",
+    "1 x ["--autostart=false","block","call","-b","target-1","format","{\\"format\\":\\"vt\\"}"]",
+    "1 x ["--autostart=false","block","call","-b","target-1","program_status"]",
+  ],
+  "exitCode": 1,
+  "json": {
+    "block": "target-1",
+    "elapsedMs": 300000,
+    "error": "not-ready",
+    "ok": false,
+    "programStatus": {
+      "app": "claude-code",
+      "state": "working",
+    },
+    "prompts": [
+      "/exit",
+    ],
+    "stage": "idle",
+    "timeoutMs": 300000,
+    "visibleScreen": "
+────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────
+  status
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+",
+  },
+}
+`;
+
+exports[`CLI のシナリオ > self-send --watch: 入力欄に下書きがある 1`] = `
+{
+  "argv": [
+    "1 x ["--autostart=false","block","call","-b","target-1","program_status"]",
+    "1 x ["--autostart=false","block","call","-b","target-1","size"]",
+    "1 x ["--autostart=false","block","call","-b","target-1","format","{\\"format\\":\\"vt\\"}"]",
+  ],
+  "exitCode": 1,
+  "json": {
+    "block": "target-1",
+    "boxBody": "draft",
+    "error": "not-ready",
+    "ok": false,
+    "prompts": [
+      "/exit",
+    ],
+    "stage": "draft",
+  },
+}
+`;
+
+exports[`CLI のシナリオ > self-send: 起動するだけ 1`] = `
+{
+  "argv": [],
+  "exitCode": 0,
+  "json": {
+    "armed": true,
+    "block": "target-1",
+    "ok": true,
+    "prompts": [
+      "/exit",
+    ],
+  },
+}
+`;
+
+exports[`CLI のシナリオ > send: /clear 1`] = `
+{
+  "argv": [
+    "1 x ["--autostart=false","block","inspect","x","--json"]",
+    "1 x ["--autostart=false","block","call","-b","target-1","program_status"]",
+    "1 x ["--autostart=false","block","call","-b","target-1","size"]",
+    "1 x ["--autostart=false","block","call","-b","target-1","format","{\\"format\\":\\"vt\\"}"]",
+    "1 x ["--autostart=false","send","-b","target-1","--","/clear "]",
+    "1 x ["--autostart=false","send-key","-b","target-1","enter"]",
+    "1 x ["--autostart=false","block","call","-b","target-1","size"]",
+    "1 x ["--autostart=false","block","call","-b","target-1","format","{\\"format\\":\\"vt\\"}"]",
+  ],
+  "exitCode": 0,
+  "json": {
+    "attempts": 1,
+    "block": "target-1",
+    "evidence": "claude-box-cleared",
+    "ok": true,
+    "trace": [
+      {
+        "attempt": 1,
+        "ms": 0,
+        "result": "ok",
+        "stage": "alive",
+      },
+      {
+        "attempt": 1,
+        "ms": 0,
+        "result": "ok",
+        "stage": "box",
+      },
+      {
+        "attempt": 1,
+        "ms": 0,
+        "result": "ok",
+        "stage": "type",
+      },
+      {
+        "attempt": 1,
+        "ms": 200,
+        "result": "ok",
+        "stage": "enter",
+      },
+    ],
+  },
+}
+`;
+
+exports[`CLI のシナリオ > send: - で始まる本文 1`] = `
+{
+  "argv": [
+    "1 x ["--autostart=false","block","inspect","x","--json"]",
+    "1 x ["--autostart=false","block","call","-b","target-1","program_status"]",
+    "1 x ["--autostart=false","block","call","-b","target-1","size"]",
+    "1 x ["--autostart=false","block","call","-b","target-1","format","{\\"format\\":\\"vt\\"}"]",
+    "1 x ["--autostart=false","send","-b","target-1","--","-n"]",
+    "1 x ["--autostart=false","block","call","-b","target-1","size"]",
+    "1 x ["--autostart=false","block","call","-b","target-1","format","{\\"format\\":\\"vt\\"}"]",
+    "1 x ["--autostart=false","send-key","-b","target-1","enter"]",
+    "1 x ["--autostart=false","block","call","-b","target-1","program_status"]",
+  ],
+  "exitCode": 0,
+  "json": {
+    "attempts": 1,
+    "block": "target-1",
+    "evidence": "rex-program-working",
+    "ok": true,
+    "trace": [
+      {
+        "attempt": 1,
+        "ms": 0,
+        "result": "ok",
+        "stage": "alive",
+      },
+      {
+        "attempt": 1,
+        "ms": 0,
+        "result": "ok",
+        "stage": "box",
+      },
+      {
+        "attempt": 1,
+        "ms": 0,
+        "result": "ok",
+        "stage": "type",
+      },
+      {
+        "attempt": 1,
+        "ms": 0,
+        "result": "ok",
+        "stage": "enter",
+      },
+    ],
+  },
+}
+`;
+
+exports[`CLI のシナリオ > send: claude が居ないブロック 1`] = `
+{
+  "argv": [
+    "1 x ["--autostart=false","block","inspect","x","--json"]",
+    "1 x ["--autostart=false","block","call","-b","target-1","program_status"]",
+  ],
+  "exitCode": 1,
+  "json": {
+    "attempts": 1,
+    "block": "target-1",
+    "error": "agent-vanished",
+    "ok": false,
+    "stage": "alive",
+    "trace": [
+      {
+        "attempt": 1,
+        "ms": 0,
+        "result": "gone",
+        "stage": "alive",
+      },
+    ],
+  },
+}
+`;
+
+exports[`CLI のシナリオ > send: server に接続できない 1`] = `
+{
+  "argv": [
+    "1 x ["--autostart=false","block","inspect","x","--json"]",
+  ],
+  "exitCode": 1,
+  "json": {
+    "block": "x",
+    "error": "server-down",
+    "message": "No rex server is reachable. Start one with \`rex server start\` (or whatever keeps it resident on your host), then fire again (this layer does not start servers).",
+    "ok": false,
+    "stderr": "no server",
+  },
+}
+`;
+
+exports[`CLI のシナリオ > send: submit を確認できない 1`] = `
+{
+  "argv": [
+    "1 x ["--autostart=false","block","inspect","x","--json"]",
+    "1 x ["--autostart=false","block","call","-b","target-1","program_status"]",
+    "1 x ["--autostart=false","block","call","-b","target-1","size"]",
+    "1 x ["--autostart=false","block","call","-b","target-1","format","{\\"format\\":\\"vt\\"}"]",
+    "1 x ["--autostart=false","send","-b","target-1","--","hello"]",
+    "1 x ["--autostart=false","block","call","-b","target-1","size"]",
+    "1 x ["--autostart=false","block","call","-b","target-1","format","{\\"format\\":\\"vt\\"}"]",
+    "1 x ["--autostart=false","send-key","-b","target-1","enter"]",
+    "62 x ["--autostart=false","block","call","-b","target-1","program_status"]",
+    "1 x ["--autostart=false","block","call","-b","target-1","size"]",
+    "1 x ["--autostart=false","block","call","-b","target-1","format","{\\"format\\":\\"vt\\"}"]",
+    "1 x ["--autostart=false","send-key","-b","target-1","enter"]",
+    "62 x ["--autostart=false","block","call","-b","target-1","program_status"]",
+    "1 x ["--autostart=false","block","call","-b","target-1","size"]",
+    "1 x ["--autostart=false","block","call","-b","target-1","format","{\\"format\\":\\"vt\\"}"]",
+    "1 x ["--autostart=false","send-key","-b","target-1","enter"]",
+    "62 x ["--autostart=false","block","call","-b","target-1","program_status"]",
+    "1 x ["--autostart=false","block","call","-b","target-1","size"]",
+    "1 x ["--autostart=false","block","call","-b","target-1","format","{\\"format\\":\\"vt\\"}"]",
+    "1 x ["--autostart=false","send-key","-b","target-1","enter"]",
+    "62 x ["--autostart=false","block","call","-b","target-1","program_status"]",
+    "1 x ["--autostart=false","block","call","-b","target-1","size"]",
+    "1 x ["--autostart=false","block","call","-b","target-1","format","{\\"format\\":\\"vt\\"}"]",
+    "1 x ["--autostart=false","send-key","-b","target-1","enter"]",
+    "162 x ["--autostart=false","block","call","-b","target-1","program_status"]",
+    "1 x ["--autostart=false","block","call","-b","target-1","size"]",
+    "1 x ["--autostart=false","block","call","-b","target-1","format","{\\"format\\":\\"vt\\"}"]",
+    "1 x ["--autostart=false","block","call","-b","target-1","program_status"]",
+    "1 x ["--autostart=false","block","call","-b","target-1","size"]",
+    "1 x ["--autostart=false","block","call","-b","target-1","format","{\\"format\\":\\"vt\\"}"]",
+  ],
+  "exitCode": 1,
+  "json": {
+    "attempts": 5,
+    "block": "target-1",
+    "boxBody": "hello",
+    "error": "send-unverified",
+    "lastAgentStatus": "idle",
+    "ok": false,
+    "programStatus": {
+      "app": "claude-code",
+      "state": "idle",
+    },
+    "sendVerdict": "landed-not-submitted",
+    "stage": "enter",
+    "trace": [
+      {
+        "attempt": 1,
+        "ms": 0,
+        "result": "ok",
+        "stage": "alive",
+      },
+      {
+        "attempt": 1,
+        "ms": 0,
+        "result": "ok",
+        "stage": "box",
+      },
+      {
+        "attempt": 1,
+        "ms": 0,
+        "result": "ok",
+        "stage": "type",
+      },
+      {
+        "attempt": 1,
+        "ms": 6000,
+        "result": "timeout",
+        "stage": "enter",
+      },
+      {
+        "attempt": 2,
+        "ms": 0,
+        "result": "ok",
+        "stage": "alive",
+      },
+      {
+        "attempt": 2,
+        "ms": 0,
+        "result": "ok",
+        "stage": "box",
+      },
+      {
+        "attempt": 2,
+        "ms": 6000,
+        "result": "timeout",
+        "stage": "enter",
+      },
+      {
+        "attempt": 3,
+        "ms": 0,
+        "result": "ok",
+        "stage": "alive",
+      },
+      {
+        "attempt": 3,
+        "ms": 0,
+        "result": "ok",
+        "stage": "box",
+      },
+      {
+        "attempt": 3,
+        "ms": 6000,
+        "result": "timeout",
+        "stage": "enter",
+      },
+      {
+        "attempt": 4,
+        "ms": 0,
+        "result": "ok",
+        "stage": "alive",
+      },
+      {
+        "attempt": 4,
+        "ms": 0,
+        "result": "ok",
+        "stage": "box",
+      },
+      {
+        "attempt": 4,
+        "ms": 6000,
+        "result": "timeout",
+        "stage": "enter",
+      },
+      {
+        "attempt": 5,
+        "ms": 0,
+        "result": "ok",
+        "stage": "alive",
+      },
+      {
+        "attempt": 5,
+        "ms": 0,
+        "result": "ok",
+        "stage": "box",
+      },
+      {
+        "attempt": 5,
+        "ms": 6000,
+        "result": "timeout",
+        "stage": "enter",
+      },
+      {
+        "ms": 10000,
+        "result": "timeout",
+        "stage": "grace",
+      },
+    ],
+    "verify": "rex-program-working",
+    "visibleScreen": "
+────────────────────────────────────────────────────────────────────────────────
+❯ hello
+────────────────────────────────────────────────────────────────────────────────
+  status
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+",
+  },
+}
+`;
+
+exports[`CLI のシナリオ > send: 平文 1`] = `
+{
+  "argv": [
+    "1 x ["--autostart=false","block","inspect","x","--json"]",
+    "1 x ["--autostart=false","block","call","-b","target-1","program_status"]",
+    "1 x ["--autostart=false","block","call","-b","target-1","size"]",
+    "1 x ["--autostart=false","block","call","-b","target-1","format","{\\"format\\":\\"vt\\"}"]",
+    "1 x ["--autostart=false","send","-b","target-1","--","hello"]",
+    "1 x ["--autostart=false","block","call","-b","target-1","size"]",
+    "1 x ["--autostart=false","block","call","-b","target-1","format","{\\"format\\":\\"vt\\"}"]",
+    "1 x ["--autostart=false","send-key","-b","target-1","enter"]",
+    "1 x ["--autostart=false","block","call","-b","target-1","program_status"]",
+  ],
+  "exitCode": 0,
+  "json": {
+    "attempts": 1,
+    "block": "target-1",
+    "evidence": "rex-program-working",
+    "ok": true,
+    "trace": [
+      {
+        "attempt": 1,
+        "ms": 0,
+        "result": "ok",
+        "stage": "alive",
+      },
+      {
+        "attempt": 1,
+        "ms": 0,
+        "result": "ok",
+        "stage": "box",
+      },
+      {
+        "attempt": 1,
+        "ms": 0,
+        "result": "ok",
+        "stage": "type",
+      },
+      {
+        "attempt": 1,
+        "ms": 0,
+        "result": "ok",
+        "stage": "enter",
+      },
+    ],
+  },
+}
+`;
+
+exports[`CLI のシナリオ > send: 解決できない宛先 1`] = `
+{
+  "argv": [
+    "1 x ["--autostart=false","block","inspect","x","--json"]",
+  ],
+  "exitCode": 1,
+  "json": {
+    "block": "x",
+    "error": "agent-vanished",
+    "ok": false,
+    "stderr": "none",
+  },
+}
+`;
+
+exports[`CLI のシナリオ > wait-input-ready 1`] = `
+{
+  "argv": [
+    "1 x ["--autostart=false","block","inspect","x","--json"]",
+    "1 x ["--autostart=false","block","call","-b","target-1","program_status"]",
+    "1 x ["--autostart=false","block","call","-b","target-1","size"]",
+    "1 x ["--autostart=false","block","call","-b","target-1","format","{\\"format\\":\\"vt\\"}"]",
+    "1 x ["--autostart=false","block","call","-b","target-1","size"]",
+    "1 x ["--autostart=false","block","call","-b","target-1","format","{\\"format\\":\\"vt\\"}"]",
+  ],
+  "exitCode": 0,
+  "json": {
+    "block": "target-1",
+    "elapsedMs": 0,
+    "ok": true,
+    "trace": [
+      {
+        "ms": 0,
+        "result": "ok",
+        "stage": "idle",
+      },
+      {
+        "ms": 0,
+        "result": "ok",
+        "stage": "box",
+      },
+      {
+        "ms": 0,
+        "result": "ok",
+        "stage": "rc",
+      },
+    ],
+  },
+}
+`;
+
+exports[`CLI のシナリオ > wait-input-ready: 不正な --timeout と解決できない… 1`] = `
+{
+  "argv": [],
+  "exitCode": 1,
+  "json": {
+    "detail": "--timeout must be a positive number of ms; got 0",
+    "error": "usage",
+    "ok": false,
+  },
+}
+`;
+
+exports[`CLI のシナリオ > wait-input-ready: 時間切れ 1`] = `
+{
+  "argv": [
+    "1 x ["--autostart=false","block","inspect","x","--json"]",
+    "33 x ["--autostart=false","block","call","-b","target-1","program_status"]",
+  ],
+  "exitCode": 1,
+  "json": {
+    "block": "target-1",
+    "elapsedMs": 3000,
+    "error": "not-ready",
+    "ok": false,
+    "programStatus": {
+      "app": "claude-code",
+      "state": "working",
+    },
+    "stage": "idle",
+    "trace": [
+      {
+        "ms": 3000,
+        "result": "timeout",
+        "stage": "idle",
+      },
+    ],
+  },
+}
+`;
+
+exports[`入力受付 gate のシナリオ > /rc connecting… が消えない (fail-open) 1`] = `
+{
+  "ops": [],
+  "result": {
+    "ok": true,
+    "trace": [
+      " idle:ok",
+      " box:ok",
+      " rc:fail-open",
+    ],
+  },
+}
+`;
+
+exports[`入力受付 gate のシナリオ > MCP ダイアログを escape で通す 1`] = `
+{
+  "ops": [
+    "escape",
+  ],
+  "result": {
+    "ok": true,
+    "trace": [
+      " idle:ok",
+      " dialog:ok",
+      " box:ok",
+      " rc:ok",
+    ],
+  },
+}
+`;
+
+exports[`入力受付 gate のシナリオ > box が描かれない 1`] = `
+{
+  "ops": [],
+  "result": {
+    "ok": false,
+    "programStatus": {
+      "state": "idle",
+    },
+    "reason": "timeout",
+    "stage": "box",
+    "trace": [
+      " idle:ok",
+      " box:timeout",
+    ],
+  },
+}
+`;
+
+exports[`入力受付 gate のシナリオ > idle にならない 1`] = `
+{
+  "ops": [],
+  "result": {
+    "ok": false,
+    "programStatus": {
+      "state": "working",
+    },
+    "reason": "timeout",
+    "stage": "idle",
+    "trace": [
+      " idle:timeout",
+    ],
+  },
+}
+`;
+
+exports[`入力受付 gate のシナリオ > records が空のまま 1`] = `
+{
+  "ops": [],
+  "result": {
+    "ok": false,
+    "programStatus": null,
+    "reason": "timeout",
+    "stage": "idle",
+    "trace": [
+      " idle:timeout",
+    ],
+  },
+}
+`;
+
+exports[`入力受付 gate のシナリオ > trust ダイアログで止まる 1`] = `
+{
+  "ops": [],
+  "result": {
+    "ok": false,
+    "programStatus": {
+      "state": "blocked",
+    },
+    "reason": "untrusted-workspace",
+    "stage": "dialog",
+    "trace": [
+      " idle:ok",
+      " dialog:fail-closed",
+    ],
+  },
+}
+`;
+
+exports[`入力受付 gate のシナリオ > ブロックが無い 1`] = `
+{
+  "ops": [],
+  "result": {
+    "ok": false,
+    "programStatus": null,
+    "reason": "timeout",
+    "stage": "idle",
+    "trace": [
+      " idle:timeout",
+    ],
+  },
+}
+`;
+
+exports[`入力受付 gate のシナリオ > 入力を受け付ける 1`] = `
+{
+  "ops": [],
+  "result": {
+    "ok": true,
+    "trace": [
+      " idle:ok",
+      " box:ok",
+      " rc:ok",
+    ],
+  },
+}
+`;
+
+exports[`送信のシナリオ > /clear は box クリアで確かめる 1`] = `
+{
+  "ops": [
+    "type /clear ",
+    "enter",
+  ],
+  "result": {
+    "attempts": 1,
+    "evidence": "claude-box-cleared",
+    "ok": true,
+    "trace": [
+      "1 alive:ok",
+      "1 box:ok",
+      "1 type:ok",
+      "1 enter:ok",
+    ],
+  },
+}
+`;
+
+exports[`送信のシナリオ > /exit で claude が居なくなる 1`] = `
+{
+  "ops": [
+    "type /exit ",
+    "enter",
+  ],
+  "result": {
+    "attempts": 2,
+    "evidence": "rex-program-gone",
+    "ok": true,
+    "trace": [
+      "1 alive:ok",
+      "1 box:ok",
+      "1 type:ok",
+      "1 enter:timeout",
+    ],
+  },
+}
+`;
+
+exports[`送信のシナリオ > /exit で done のまま exit ダイアログが開き、Enter で終… 1`] = `
+{
+  "ops": [
+    "type /exit ",
+    "enter",
+    "enter",
+  ],
+  "result": {
+    "attempts": 1,
+    "evidence": "rex-program-gone",
+    "ok": true,
+    "trace": [
+      "1 alive:ok",
+      "1 box:ok",
+      "1 type:ok",
+      "1 enter:ok",
+      "1 dialog:ok",
+    ],
+  },
+}
+`;
+
+exports[`送信のシナリオ > /exit の exit ダイアログが Enter でも閉じない 1`] = `
+{
+  "ops": [
+    "type /exit ",
+    "enter",
+    "enter",
+  ],
+  "result": {
+    "attempts": 1,
+    "boxBody": "",
+    "lastAgentStatus": "done",
+    "ok": false,
+    "programStatus": {
+      "state": "done",
+    },
+    "reason": "unverified",
+    "sendVerdict": "submitted-late",
+    "trace": [
+      "1 alive:ok",
+      "1 box:ok",
+      "1 type:ok",
+      "1 enter:ok",
+      "1 dialog:timeout",
+    ],
+    "verify": "claude-box-cleared",
+    "visibleScreen": "Background work is running
+❯ Exit and stop tasks",
+  },
+}
+`;
+
+exports[`送信のシナリオ > /exit の後に records だけが空になる 1`] = `
+{
+  "ops": [
+    "type /exit ",
+    "enter",
+  ],
+  "result": {
+    "attempts": 1,
+    "evidence": "rex-program-gone",
+    "ok": true,
+    "trace": [
+      "1 alive:ok",
+      "1 box:ok",
+      "1 type:ok",
+      "1 enter:ok",
+    ],
+  },
+}
+`;
+
+exports[`送信のシナリオ > Enter が 1 回無視される 1`] = `
+{
+  "ops": [
+    "type hello",
+    "enter",
+    "enter",
+  ],
+  "result": {
+    "attempts": 2,
+    "evidence": "rex-program-working",
+    "ok": true,
+    "trace": [
+      "1 alive:ok",
+      "1 box:ok",
+      "1 type:ok",
+      "1 enter:timeout",
+      "2 alive:ok",
+      "2 box:ok",
+      "2 enter:ok",
+    ],
+  },
+}
+`;
+
+exports[`送信のシナリオ > Enter の後に宛先が消える 1`] = `
+{
+  "ops": [
+    "type hello",
+    "enter",
+  ],
+  "result": {
+    "attempts": 2,
+    "message": "The target disappeared after Enter was pressed, before the submit could be verified. The prompt may have been accepted, so check whether it ran before sending it again.",
+    "ok": false,
+    "reason": "agent-vanished-after-enter",
+    "trace": [
+      "1 alive:ok",
+      "1 box:ok",
+      "1 type:ok",
+      "1 enter:timeout",
+      "2 alive:gone",
+    ],
+  },
+}
+`;
+
+exports[`送信のシナリオ > records が空 (claude が居ないブロック) 1`] = `
+{
+  "ops": [],
+  "result": {
+    "attempts": 1,
+    "ok": false,
+    "reason": "agent-vanished",
+    "trace": [
+      "1 alive:gone",
+    ],
+  },
+}
+`;
+
+exports[`送信のシナリオ > submit しても working にならない 1`] = `
+{
+  "ops": [
+    "type hello",
+    "enter",
+    "type hello",
+    "enter",
+    "type hello",
+    "enter",
+    "type hello",
+    "enter",
+    "type hello",
+    "enter",
+  ],
+  "result": {
+    "attempts": 5,
+    "boxBody": "",
+    "lastAgentStatus": "idle",
+    "ok": false,
+    "programStatus": {
+      "state": "idle",
+    },
+    "reason": "unverified",
+    "sendVerdict": "submitted-unconfirmed",
+    "trace": [
+      "1 alive:ok",
+      "1 box:ok",
+      "1 type:ok",
+      "1 enter:timeout",
+      "2 alive:ok",
+      "2 box:ok",
+      "2 type:ok",
+      "2 enter:timeout",
+      "3 alive:ok",
+      "3 box:ok",
+      "3 type:ok",
+      "3 enter:timeout",
+      "4 alive:ok",
+      "4 box:ok",
+      "4 type:ok",
+      "4 enter:timeout",
+      "5 alive:ok",
+      "5 box:ok",
+      "5 type:ok",
+      "5 enter:timeout",
+      " grace:timeout",
+    ],
+    "verify": "rex-program-working",
+    "visibleScreen": "",
+  },
+}
+`;
+
+exports[`送信のシナリオ > 別内容が残っている 1`] = `
+{
+  "ops": [],
+  "result": {
+    "attempts": 1,
+    "boxBody": "書きかけの下書き",
+    "lastAgentStatus": "idle",
+    "ok": false,
+    "programStatus": {
+      "state": "idle",
+    },
+    "reason": "unverified",
+    "sendVerdict": "not-delivered",
+    "trace": [
+      "1 alive:ok",
+      "1 box:foreign",
+      " grace:timeout",
+    ],
+    "verify": "rex-program-working",
+    "visibleScreen": "",
+  },
+}
+`;
+
+exports[`送信のシナリオ > 宛先が消えている 1`] = `
+{
+  "ops": [],
+  "result": {
+    "attempts": 1,
+    "ok": false,
+    "reason": "agent-vanished",
+    "trace": [
+      "1 alive:gone",
+    ],
+  },
+}
+`;
+
+exports[`送信のシナリオ > 本文の途中だけが残る 1`] = `
+{
+  "ops": [
+    "type hello world",
+    "enter",
+  ],
+  "result": {
+    "attempts": 2,
+    "boxBody": "lo world",
+    "lastAgentStatus": "idle",
+    "ok": false,
+    "programStatus": {
+      "state": "idle",
+    },
+    "reason": "unverified",
+    "sendVerdict": "landed-partial",
+    "trace": [
+      "1 alive:ok",
+      "1 box:ok",
+      "1 type:ok",
+      "1 enter:timeout",
+      "2 alive:ok",
+      "2 box:partial",
+      " grace:timeout",
+    ],
+    "verify": "rex-program-working",
+    "visibleScreen": "",
+  },
+}
+`;
+
+exports[`送信のシナリオ > 空の box へ送って working になる 1`] = `
+{
+  "ops": [
+    "type hello",
+    "enter",
+  ],
+  "result": {
+    "attempts": 1,
+    "evidence": "rex-program-working",
+    "ok": true,
+    "trace": [
+      "1 alive:ok",
+      "1 box:ok",
+      "1 type:ok",
+      "1 enter:ok",
+    ],
+  },
+}
+`;
+
+exports[`送信のシナリオ > 送信前から working (ターンの実行中) 1`] = `
+{
+  "ops": [
+    "type hello",
+    "enter",
+  ],
+  "result": {
+    "attempts": 1,
+    "evidence": "claude-box-cleared",
+    "ok": true,
+    "trace": [
+      "1 alive:ok",
+      "1 box:ok",
+      "1 type:ok",
+      "1 enter:ok",
+    ],
+  },
+}
+`;
