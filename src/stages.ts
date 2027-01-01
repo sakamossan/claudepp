@@ -4,22 +4,31 @@ import {
   AGENT_START_RETRY_MS,
   AGENT_START_TIMEOUT_MS,
 } from "./herdr-adapter.js";
+import {
+  PROGRAM_STATUS_POLL_INTERVAL_MS,
+  REX_EXIT_SERVER_UNREACHABLE,
+} from "./rex-adapter.js";
 import { DEFAULT_SESSION_TIMINGS } from "./timings.js";
 
 export type StageKind = "act+verify" | "gate" | "act";
 export type Observes =
-  "herdr-cli" | "herdr-agent-status" | "claude-screen" | "none";
+  | "herdr-cli"
+  | "rex-cli"
+  | "destination-agent-status"
+  | "claude-screen"
+  | "none";
 export type TraceResult =
   | "ok"
   | "timeout"
+  | "failed"
   | "foreign"
   | "partial"
   | "gone"
   | "fail-open"
   | "fail-closed"
-  | "background-work"
   | "unavailable";
 export type StageId =
+  | "run"
   | "probe"
   | "tab"
   | "shell"
@@ -92,7 +101,6 @@ export type ProblemId =
   | "P26"
   | "P27"
   | "P28"
-  | "P29"
   | "P30"
   | "P31"
   | "P32"
@@ -173,7 +181,7 @@ export const PROBLEMS = {
     mechanism:
       "Ctrl+C clears the box on the first press and ends the session on the second. A screen such as the /model picker reads as a foreign body every round, so a press-until-empty loop runs to the attempt limit",
     defence:
-      "This layer never presses Ctrl+C. A foreign body stops the send and is reported (boxBody / paneTail / detection); emptying the box is the caller's or a human's call",
+      "This layer never presses Ctrl+C. A foreign body stops the send and is reported (boxBody / visibleScreen / detection); emptying the box is the caller's or a human's call",
     stage: "box",
   },
   P9: {
@@ -290,11 +298,11 @@ export const PROBLEMS = {
   },
   P22: {
     symptom:
-      "The success of /exit cannot be told apart from agent-vanished (nothing was ever typed)",
+      "The success of /exit cannot be told apart from agent-vanished (nothing was submitted)",
     mechanism:
       "When the submit lands claude exits by itself, so the pane-side state changes before the box can be observed going empty. The terminal state is not singular either (the pane closes, or the shell respawns in it)",
     defence:
-      'Add herdr-agent-gone to the evidence and treat "claude left after the keystroke" as a success. It only holds in conjunction with the evidence of having typed (an enter row in the trace)',
+      'Add herdr-agent-gone / rex-program-gone to the evidence and treat "claude left after the keystroke" as a success. It only holds in conjunction with the evidence of having typed (an enter row in the trace)',
     stage: "enter",
   },
   P23: {
@@ -348,15 +356,6 @@ export const PROBLEMS = {
     defence:
       "Give the rc stage its own budget and fail open beyond it into the send phase",
     stage: "rc",
-  },
-  P29: {
-    symptom:
-      "A pane whose turn is over never goes idle, so the gate burns the whole budget and the send never happens",
-    mechanism:
-      "From manifest 2026.08.21.1 herdr classified a leftover run_in_background shell as working (background_shell_working, priority 965, above live_prompt_box at 950). Manifest 2026.09.04.1 dropped that rule, so a pane whose turn ended matches live_prompt_box again and this no longer happens for a shell. Upstream has not settled it: the sibling rules for background agents and background MCP tasks are still working at the same priority",
-    defence:
-      "Slice the idle wait, read agent explain on every slice that times out, and treat it as idle when the matched rule is background work and the prompt box is readable. Being the matched rule is itself the evidence that every higher-priority working rule (claude's own OSC title spinner included) said otherwise. The rule set (BACKGROUND_WORK_RULE_IDS) is empty while the shell rule is gone, so the defence is armed but idle; a revert upstream is one line to restore",
-    stage: "idle (launch / self-send)",
   },
   P30: {
     symptom:
@@ -481,6 +480,23 @@ export type Stage = {
   advice: string;
   defends: readonly ProblemId[];
 };
+export const REX_LAUNCH_STAGES = [
+  {
+    id: "run",
+    name: "rex-claude-started",
+    kind: "act",
+    observes: ["rex-cli"],
+    predicate:
+      "without --session, `rex ls --json` returns exactly one session. Then `rex run -s <session> --interactive --label <label> -c <cwd> --focus=false --json -- claude <argv>` exits 0 and returns block_ids",
+    maxAttempts: "1",
+    interval: NONE,
+    timeout: NONE,
+    onLimit: `fail-closed: usage when --session was omitted and there are zero or several sessions (no trace row is left) / server-down when rex exits ${REX_EXIT_SERVER_UNREACHABLE} / start-failed for everything else. The last two leave a run row with result failed`,
+    advice:
+      "Nothing was typed. usage: read detail (with no session, create one with `rex new <label>`; with several, pass a session_id from sessions to --session). server-down: read message and start the server. start-failed: read stderr, and before firing again check that no block with that label was left behind (rex ls / rex block ls), because a timed-out call or an unreadable reply can come after rex already started claude; a stderr like `spawnSync rex ENOENT` means rex itself could not be executed (it is not on PATH)",
+    defends: [],
+  },
+] as const satisfies readonly Stage[];
 export const LAUNCH_STAGES = [
   {
     id: "probe",
@@ -492,9 +508,10 @@ export const LAUNCH_STAGES = [
     maxAttempts: "1",
     interval: NONE,
     timeout: NONE,
-    onLimit: "fail-closed: server-down / server-protocol-mismatch",
+    onLimit:
+      "fail-closed: server-down (stderr is attached) / server-protocol-mismatch. Both leave a probe row with result failed",
     advice:
-      "Nothing was created and nothing was typed. Start the server (server-down), or stop the old one and bring it back up (server-protocol-mismatch), then fire again",
+      "Nothing was created and nothing was typed. Start the server (server-down; a stderr like `spawnSync herdr ENOENT` means herdr itself is not on PATH), or stop the old one and bring it back up (server-protocol-mismatch), then fire again",
     defends: ["P14"],
   },
   {
@@ -507,7 +524,8 @@ export const LAUNCH_STAGES = [
     maxAttempts: "1",
     interval: NONE,
     timeout: NONE,
-    onLimit: "fail-closed: tab-create-failed",
+    onLimit:
+      "fail-closed: tab-create-failed, with a tab row whose result is failed",
     advice:
       "The server could not create a tab; suspect fd exhaustion from tabs of finished sessions. Raising the ceiling and sweeping them are the server owner's call",
     defends: ["P12", "P19"],
@@ -518,14 +536,14 @@ export const LAUNCH_STAGES = [
     kind: "act+verify",
     observes: ["claude-screen"],
     predicate:
-      "types `echo h2cv''-shell-ready-<nonce>` and h2cv-shell-ready-<nonce> appears on the visible frame",
+      "types `echo claudepp''-shell-ready-<nonce>` and claudepp-shell-ready-<nonce> appears on the visible frame",
     maxAttempts: `${WITHIN_BUDGET}, but 1 when the wait cannot be entered`,
     interval: budget("shellProbeWaitMs"),
     timeout: budget("shellReadyTimeoutMs"),
     onLimit:
-      "fail-closed: start-failed (stderr starts with shell-not-ready, or with shell-probe-unavailable when the wait could not be entered, which also leaves an unavailable row in the trace; probeCount / paneTail are attached). The shell row in the trace carries probeCount / elapsedMs on success and failure alike",
+      "fail-closed: start-failed (stderr starts with shell-not-ready, or with shell-probe-unavailable when the wait could not be entered, which also leaves an unavailable row in the trace; probeCount / visibleScreen are attached). The shell row in the trace carries probeCount / elapsedMs on success and failure alike",
     advice:
-      "The start was never typed. shell-not-ready means the pane never reached its prompt, so read paneTail and suspect the rc; shell-probe-unavailable means the wait itself did not run (a herdr too old for pane wait-output, a pane that is gone, a server that stopped answering), so read message and fix that first. Either way the tab is the caller's to reclaim",
+      "The start was never typed. shell-not-ready means the pane never reached its prompt, so read visibleScreen and suspect the rc; shell-probe-unavailable means the wait itself did not run (a herdr too old for pane wait-output, a pane that is gone, a server that stopped answering), so read message and fix that first. Either way the tab is the caller's to reclaim",
     defends: ["P13", "P32"],
   },
   {
@@ -538,56 +556,55 @@ export const LAUNCH_STAGES = [
     interval: budget("AGENT_START_RETRY_MS"),
     timeout: NONE,
     onLimit:
-      "fail-closed: start-failed (paneTail is attached). agent_not_ready is fail-open: a start / fail-open row in the trace. The start row carries busyRetries (re-runs on agent_pane_busy) on success and failure alike",
+      "fail-closed: start-failed (visibleScreen is attached), with a start row whose result is failed. agent_not_ready is fail-open: a start / fail-open row in the trace. The start row carries busyRetries (re-runs on agent_pane_busy) on success and failure alike",
     advice:
       "Read the upstream message in stderr. An invalid argv or an invalid agent name lands here, and neither is fixed by firing again unchanged",
     defends: ["P15", "P16", "P17"],
   },
   {
     id: "agent",
-    name: "herdr-agent-recognized",
+    name: "destination-agent-recognized",
     kind: "gate",
-    observes: ["herdr-agent-status"],
+    observes: ["destination-agent-status"],
     predicate:
-      "`agent get <pane>` returns, and the pane_id it carries is the one that was started into",
+      "`agent get <pane>` returns, and the pane_id it carries is the one that was started into. On rex: `program_status` of the new block holds at least one record; an empty records list right after startup is waited on, because claude has not reported yet",
     maxAttempts: WITHIN_BUDGET,
     interval: budget("readinessPanePollMs"),
     timeout: budget("inputReadyTimeoutMs"),
     onLimit:
-      "fail-closed: agent-vanished (agent get returns nothing) / launch-timeout (the budget ran out)",
+      "fail-closed: agent-vanished (agent get returns nothing; on rex, the block can no longer be read) / launch-timeout (the budget ran out)",
     advice:
-      "The agent that had been started is gone from herdr. Nothing was typed, so it is safe to fire again after reclaiming the tab",
+      "agent-vanished: the agent that had been started is gone. Nothing was typed, so it is safe to fire again, on herdr after reclaiming the tab (on rex the window closes together with claude). On rex this is also how a claude that exits right after starting looks, for example on a bad argv after -- or when the shell rex starts cannot find claude, so check those before firing again. launch-timeout: claude never reported itself; read visibleScreen",
     defends: [],
   },
   {
     id: "idle",
-    name: "herdr-agent-idle",
+    name: "destination-agent-idle",
     kind: "gate",
-    observes: ["herdr-agent-status", "claude-screen"],
-    predicate:
-      "`agent wait --until idle --until done --until blocked` exits 0 (primary), fired in slices. On a slice that times out, an `agent explain` whose matched rule is background work plus a readable prompt box also passes (fallback)",
+    observes: ["destination-agent-status"],
+    predicate: `\`agent wait --until idle --until done --until blocked\` exits 0, fired in slices. On rex: the state of the first \`program_status\` record, re-read every ${PROGRAM_STATUS_POLL_INTERVAL_MS} ms, is idle, done or blocked`,
     maxAttempts: WITHIN_BUDGET,
     interval: budget("idleProbeSliceMs"),
     timeout: budget("inputReadyTimeoutMs"),
     onLimit: "fail-closed: launch-timeout",
     advice:
-      "agent_status never settled before the budget ran out, or the screen classification could not be read at all. Nothing was typed. Check that the pane is alive, then fire again. A background-work row means the gate passed on the fallback",
-    defends: ["P18", "P29"],
+      "agent_status never settled before the budget ran out, or the screen classification could not be read at all. Nothing was typed. Check that the pane is alive, then fire again",
+    defends: ["P18"],
   },
   {
     id: "dialog",
     name: "claude-first-run-dialog-dismissed",
     kind: "act+verify",
-    observes: ["herdr-agent-status", "claude-screen"],
+    observes: ["destination-agent-status", "claude-screen"],
     predicate:
-      "the frozen workspace-trust wording is absent from the visible frame, and then agent_status is not blocked (primary) with the remaining frozen dialog wording absent (fallback). If the trust wording is there nothing is pressed; if the frozen MCP wording is there, press esc (reject the MCP servers); if only blocked is true, press Enter",
+      "the frozen workspace-trust wording is absent from the visible frame, and then agent_status is not blocked (primary) with the remaining frozen dialog wording absent (fallback). If the trust wording is there nothing is pressed; if the frozen MCP wording is there, press esc (reject the MCP servers); if only blocked is true, press Enter. On rex, blocked is the state of the first `program_status` record, and the keys go through `rex send-key`",
     maxAttempts: `${INTERSTITIAL_MAX_ENTERS}, and 0 for workspace trust`,
     interval: budget("interstitialSettleMs"),
     timeout: budget("inputReadyTimeoutMs"),
     onLimit:
       "fail-closed: untrusted-workspace for workspace trust, decided on the wording rather than on a limit. Otherwise fail-open: defer to the next gates (what was observed stays in the trace as a dialog row)",
     advice:
-      "untrusted-workspace means the session is up and untouched, and firing again unchanged will stop in the same place: read message, grant trust, then fire again. Otherwise the dialog does not clear on esc / Enter, or it is classified as neither blocked nor a frozen value — escalate to a human and compare detection against the real screen",
+      "untrusted-workspace means the session is up and untouched, and firing again unchanged will stop in the same place: read message, grant trust, then fire again. Otherwise the dialog does not clear on esc / Enter, or it is classified as neither blocked nor a frozen value — escalate to a human and compare detection (programStatus on rex) against the real screen",
     defends: ["P5", "P27", "P33"],
   },
   {
@@ -628,33 +645,34 @@ export const INPUT_READY_STAGE_IDS = [
 export const SEND_STAGES = [
   {
     id: "alive",
-    name: "herdr-agent-alive",
+    name: "destination-agent-alive",
     kind: "gate",
-    observes: ["herdr-agent-status"],
+    observes: ["destination-agent-status"],
     predicate:
-      "`agent get` returns and carries a pane_id. agent_status and the agent label are captured in the same read",
+      "`agent get` returns and carries a pane_id. agent_status and the agent label are captured in the same read. On rex: `rex block call -b <block> program_status` returns at least one record; a block with no records counts as having no destination",
     maxAttempts: "1 per attempt",
     interval: NONE,
     timeout: NONE,
-    onLimit: "fail-closed: agent-vanished (aborts without typing anything)",
+    onLimit:
+      "fail-closed, and nothing more is typed: agent-vanished when no Enter had been pressed / agent-vanished-after-enter when the trace holds an enter row",
     advice:
-      "The target could not be resolved and nothing was ever typed. Clean up the lane and fire again",
+      "agent-vanished: nothing was submitted (a type row in the trace means the body was typed, but Enter was not pressed). Clean up the lane and fire again. agent-vanished-after-enter: the prompt may have been accepted before the target disappeared, so check whether it ran before sending it again",
     defends: ["P4", "P22"],
   },
   {
     id: "dialog",
     name: "claude-exit-dialog-confirmed",
     kind: "act+verify",
-    observes: ["herdr-agent-status", "claude-screen"],
+    observes: ["destination-agent-status", "claude-screen"],
     predicate:
-      "after a terminating command was typed, agent_status is blocked (primary) and the frozen exit-dialog wording is on the visible frame (conjunction). Evaluated in two places: at the top of a later round when the box still reads as a residual, and right after the box clears, where a terminating command keeps polling until claude leaves the terminal instead of taking the cleared box as success. If both hold, press Enter once (shared cap across both places), taking the default choice that stops the background tasks, then wait for claude to leave the terminal",
+      "after a terminating command was typed, agent_status is blocked (primary) and the frozen exit-dialog wording is on the visible frame (conjunction). Evaluated in two places: at the top of a later round when the box still reads as a residual, and right after the box clears, where a terminating command keeps polling until claude leaves the terminal instead of taking the cleared box as success. If both hold, press Enter once (shared cap across both places), taking the default choice that stops the background tasks, then wait for claude to leave the terminal. On rex the frozen wording alone decides, because claude keeps reporting done while the dialog is shown",
     maxAttempts: `${EXIT_DIALOG_MAX_ENTERS}`,
     interval: budget("inputReadyPollMs"),
     timeout: budget("exitDialogGoneTimeoutMs"),
     onLimit:
       "fail-open: nothing is pressed. At the top of a round it falls to the box stage's foreign branch; after the box cleared it records dialog timeout and goes to the terminal snapshot, which classifies as submitted-late",
     advice:
-      "Only evaluated for terminating commands, whose success is always evidence herdr-agent-gone. A dialog ok row means the confirmation was answered. A dialog timeout row with lastAgentStatus blocked means either the wording moved or something other than the exit dialog is blocking the pane; with any other status claude accepted the command but has not exited yet (for example a command queued behind a running turn)",
+      "Only evaluated for terminating commands, whose success is always evidence herdr-agent-gone (rex-program-gone on rex). A dialog ok row means the confirmation was answered. A dialog timeout row with lastAgentStatus blocked means either the wording moved or something other than the exit dialog is blocking the pane; with any other status claude accepted the command but has not exited yet (for example a command queued behind a running turn). On rex lastAgentStatus does not tell the two apart; read visibleScreen",
     defends: ["P30", "P27"],
   },
   {
@@ -670,7 +688,7 @@ export const SEND_STAGES = [
     onLimit:
       "next attempt (result timeout). A foreign body leaves the loop immediately with result foreign, a fragment of your own body with result partial. A chunk-boundary prefix resumes typing from the next chunk",
     advice:
-      "Nothing was typed on that round. A foreign body is reported in boxBody / paneTail / detection, and emptying the box is the caller's or a human's call",
+      "Nothing was typed on that round. A foreign body is reported in boxBody / visibleScreen / detection, and emptying the box is the caller's or a human's call",
     defends: ["P7", "P8", "P25", "P34"],
   },
   {
@@ -678,7 +696,7 @@ export const SEND_STAGES = [
     name: "claude-box-landed",
     kind: "act+verify",
     observes: ["claude-screen"],
-    predicate: `\`pane send-text\` types the body in chunks of at most ${SEND_CHUNK_MAX_BYTES} bytes, and after each chunk readBox comes back holding exactly the chunks typed so far (a suffix of them when the top border is off screen)`,
+    predicate: `\`pane send-text\` types the body in chunks of at most ${SEND_CHUNK_MAX_BYTES} bytes, and after each chunk readBox comes back holding exactly the chunks typed so far (a suffix of them when the top border is off screen). On rex the chunks go through \`rex send\``,
     maxAttempts: WITHIN_BUDGET,
     interval: budget("pollIntervalMs"),
     timeout: budget("landingTimeoutMs"),
@@ -692,12 +710,12 @@ export const SEND_STAGES = [
     id: "enter",
     name: "claude-submitted",
     kind: "act+verify",
-    observes: ["herdr-agent-status", "claude-screen"],
+    observes: ["destination-agent-status", "claude-screen"],
     predicate:
-      "`agent send-keys <pane> Enter` is pressed and the evidence chosen by verify holds. verify is picked per round, from the body and from the agent_status captured by that round's alive stage",
+      "`agent send-keys <pane> Enter` is pressed and the evidence chosen by verify holds. verify is picked per round, from the body and from the agent_status captured by that round's alive stage. On rex the key goes through `rex send-key -b <block> enter`",
     maxAttempts: WITHIN_BUDGET,
     interval: budget("pollIntervalMs"),
-    timeout: `per predicate (${budget("SEND_VERIFY_TIMEOUT_MS")} for herdr-agent-working, ${budget("landingTimeoutMs")} for claude-box-cleared)`,
+    timeout: `per predicate (${budget("SEND_VERIFY_TIMEOUT_MS")} for herdr-agent-working / rex-program-working, ${budget("landingTimeoutMs")} for claude-box-cleared)`,
     onLimit: "next attempt (result timeout)",
     advice:
       "Enter was pressed but the evidence never held. Read sendVerdict: re-firing is dangerous unless it says not-delivered",
@@ -707,16 +725,16 @@ export const SEND_STAGES = [
     id: "grace",
     name: "submit-grace",
     kind: "gate",
-    observes: ["herdr-agent-status"],
+    observes: ["destination-agent-status"],
     predicate:
-      "after the attempt limit, `agent wait --until working` succeeds within the grace period. Skipped when the last round captured working at its top",
+      "after the attempt limit, `agent wait --until working` succeeds within the grace period. Skipped when the last round captured working at its top. On rex the same wait re-reads `program_status`, so a working state shorter than the polling interval goes unseen",
     maxAttempts: "1",
     interval: NONE,
     timeout: budget("SEND_GRACE_MS"),
     onLimit:
       "fail-open: if it holds the verdict is submitted-late, otherwise the terminal snapshot is taken",
     advice:
-      "Only entered when verify is herdr-agent-working. A result of ok means the child started moving late, so do not re-fire. No grace row at all means the wait would have returned on the status the pane already held, so it was not worth ten seconds",
+      "Only entered when verify is herdr-agent-working / rex-program-working. A result of ok means the child started moving late, so do not re-fire. No grace row at all means the wait would have returned on the status the destination already held, so it was not worth ten seconds",
     defends: ["P11", "P31"],
   },
 ] as const satisfies readonly Stage[];
@@ -731,25 +749,25 @@ export const SELF_SEND_STAGES = [
     interval: NONE,
     timeout: NONE,
     onLimit:
-      "fail-closed: usage (no pane in the environment, or the body is not a slash command)",
+      "fail-closed: usage (the environment holds neither a pane nor a block, or it holds both, or the body is not a slash command)",
     advice:
-      "Nothing was typed and no watcher was started. Fix the argument, or run it from inside a pane",
+      "Nothing was typed and no watcher was started. Fix the argument, or run it from inside a herdr pane or a rex block",
     defends: ["P20"],
   },
   {
     id: "idle",
-    name: "herdr-agent-idle",
+    name: "destination-agent-idle",
     kind: "gate",
-    observes: ["herdr-agent-status", "claude-screen"],
+    observes: ["destination-agent-status"],
     predicate:
-      "`agent wait --until idle --until done` exits 0 (primary), fired in slices. blocked is not waited on, because on an existing pane it means a human is being waited on. On a slice that times out, an `agent explain` whose matched rule is background work plus a readable prompt box also passes (fallback)",
+      "`agent wait --until idle --until done` exits 0, fired in slices (on rex, the state of the first `program_status` record is idle or done). blocked is not waited on, because on an existing session it means a human is being waited on",
     maxAttempts: "1 per slice",
     interval: budget("idleProbeSliceMs"),
     timeout: budget("SELF_SEND_IDLE_TIMEOUT_MS"),
     onLimit: "fail-closed: not-ready",
     advice:
       "Nothing was typed. An elapsedMs far below the budget means the target could not be resolved or its screen classification could not be read; close to the budget means the caller's own turn never finished",
-    defends: ["P20", "P29"],
+    defends: ["P20"],
   },
   {
     id: "draft",
@@ -776,6 +794,10 @@ export const TRACE_RESULTS = {
     meaning: "it did not hold within the budget",
     stages: "every stage that has a timeout",
   },
+  failed: {
+    meaning: "a stage without a budget ran its command and it failed",
+    stages: "run (rex launch) / probe / tab / start (herdr launch)",
+  },
   foreign: {
     meaning: "the box held a body that was not the one being sent",
     stages: "box (send)",
@@ -798,11 +820,6 @@ export const TRACE_RESULTS = {
       "the predicate did not hold and the stage was closed without acting, because the act would have been destructive on that screen",
     stages: "dialog (launch)",
   },
-  "background-work": {
-    meaning:
-      "the predicate did not hold, but agent explain showed the only thing keeping the agent at working was background work, so the next stage was entered",
-    stages: "idle (launch / self-send)",
-  },
   unavailable: {
     meaning:
       "the wait could not be entered at all, so the budget was never spent and the probe was not typed again",
@@ -816,6 +833,7 @@ export const TRACE_RESULTS = {
   }
 >;
 export const ALL_STAGES: readonly Stage[] = [
+  ...REX_LAUNCH_STAGES,
   ...LAUNCH_STAGES,
   ...SEND_STAGES,
   ...SELF_SEND_STAGES,

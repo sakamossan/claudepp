@@ -10,7 +10,7 @@
 #
 # A version can be staged only once. Pushing again to the same release branch
 # makes the second run fail; create a new release branch for a new version.
-name: stage-h2cv
+name: stage-claudepp
 
 on:
   push:
@@ -28,7 +28,7 @@ jobs:
 
       - uses: actions/setup-node@v7
         with:
-          node-version: 24
+          node-version: 26
           registry-url: https://registry.npmjs.org
 
       # Staged publishing requires npm CLI 11.15.0 or later.
@@ -46,6 +46,6 @@ jobs:
       # No package-lock.json is committed here, so do not let install write one.
       - run: npm install --no-package-lock --no-audit --no-fund
       - run: npm run build
-      - run: test -f dist/bin/h2cv.js
+      - run: test -f dist/bin/claudepp.js
 
       - run: npm stage publish

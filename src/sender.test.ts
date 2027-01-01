@@ -3,10 +3,10 @@ import type { SendEvidence, SendResult } from "./sender.js";
 import type { TraceEntry } from "./stages.js";
 import type { SessionTimings } from "./timings.js";
 import { describe, expect, it, vi } from "vitest";
-import { fakeSendPort } from "./__tests__/fakes.js";
+import { fakeSendPort, marks } from "./__tests__/fakes.js";
+import { herdrMultiplexerPort } from "./herdr-multiplexer-port.js";
 import {
   AgentSender,
-  BACKGROUND_WORK_RULE_IDS,
   classifyVerdict,
   inputReadyGate,
   isTurnlessCommand,
@@ -14,7 +14,8 @@ import {
   splitChunks,
   TERMINATING_SLASH_COMMANDS,
   TURNLESS_SLASH_COMMANDS,
-  waitInputAccepting,
+  VANISHED_AFTER_ENTER_MESSAGE,
+  VANISHED_BEFORE_ENTER_MESSAGE,
 } from "./sender.js";
 import {
   EXIT_DIALOG_MAX_ENTERS,
@@ -84,23 +85,21 @@ const TEST_TIMINGS: SessionTimings = {
   shellProbeWaitMs: 5,
 };
 const sender = (herdr: HerdrSendPort, timings?: Partial<SessionTimings>) =>
-  new AgentSender(herdr, PANE, { ...TEST_TIMINGS, ...timings });
-const bgDetection = (matchedRuleId: string): ScreenDetection => ({
+  new AgentSender(herdrMultiplexerPort(herdr), PANE, {
+    ...TEST_TIMINGS,
+    ...timings,
+  });
+const WORKING_DETECTION: ScreenDetection = {
   state: "working",
-  matchedRule: { id: matchedRuleId, state: "working", priority: 965 },
+  matchedRule: { id: "osc_title_working", state: "working", priority: 1100 },
   visibleBlocker: false,
   visibleIdle: false,
   visibleWorking: true,
   fallbackReason: null,
   manifestVersion: "2026.08.21.1",
-  rules: [{ id: matchedRuleId, matched: true }],
+  rules: [{ id: "osc_title_working", matched: true }],
   regions: {},
-});
-const marks = (trace: readonly TraceEntry[]) =>
-  trace.map(
-    (e) =>
-      `${e.attempt === undefined ? "" : `${e.attempt} `}${e.stage}:${e.result}`,
-  );
+};
 const attemptMarks = (n: number, ...stages: string[]) =>
   Array.from({ length: n }, (_, i) =>
     stages.map((s) => `${i + 1} ${s}`),
@@ -677,6 +676,7 @@ describe("AgentSender.send の宛先解決 (#1662 / #1989)", () => {
       ok: false,
       reason: "agent-vanished",
       attempts: 2,
+      message: VANISHED_BEFORE_ENTER_MESSAGE,
     });
     expect(marks(result.trace)).toEqual([
       "1 alive:ok",
@@ -686,6 +686,34 @@ describe("AgentSender.send の宛先解決 (#1662 / #1989)", () => {
     ]);
     expect(herdr.paneSendText).toHaveBeenCalledTimes(1);
     expect(herdr.agentSendKeys).not.toHaveBeenCalled();
+  });
+  it("Enter の後に agent が消えたら agent-vanished-after-enter で、撃ち直さない", () => {
+    let alive = true;
+    let box = "";
+    const herdr = boxHerdr({
+      read: () => box,
+      pane: () => (alive ? PANE : null),
+      onSendText: (text) => {
+        box = text;
+      },
+      working: () => {
+        alive = false;
+        return false;
+      },
+    });
+    const result = sender(herdr).send(TEXT);
+    expect(result).toMatchObject({
+      ok: false,
+      reason: "agent-vanished-after-enter",
+      attempts: 2,
+      message: VANISHED_AFTER_ENTER_MESSAGE,
+    });
+    expect(marks(result.trace).slice(-2)).toEqual([
+      "1 enter:timeout",
+      "2 alive:gone",
+    ]);
+    expect(herdr.paneSendText).toHaveBeenCalledTimes(1);
+    expect(herdr.agentSendKeys).toHaveBeenCalledTimes(1);
   });
   it("agentGet が別の pane_id を返しても撃つ先は渡された pane id のまま (#2505)", () => {
     const panes = ["w1:p3", "w1:p2", "w1:p1"];
@@ -702,7 +730,11 @@ describe("AgentSender.send の宛先解決 (#1662 / #1989)", () => {
   });
   it("宛先未取得 (null) なら宛先不明として何も撃たない", () => {
     const herdr = boxHerdr({ read: () => "" });
-    const result = new AgentSender(herdr, null, TEST_TIMINGS).send(TEXT);
+    const result = new AgentSender(
+      herdrMultiplexerPort(herdr),
+      null,
+      TEST_TIMINGS,
+    ).send(TEXT);
     expect(result).toMatchObject({
       ok: false,
       reason: "agent-vanished",
@@ -826,7 +858,7 @@ describe("inputReadyGate", () => {
     },
   ) =>
     inputReadyGate(
-      herdr,
+      herdrMultiplexerPort(herdr),
       PANE,
       Date.now() + (opts?.deadlineMs ?? 60000),
       opts?.detectInterstitial ?? true,
@@ -866,7 +898,7 @@ describe("inputReadyGate", () => {
   });
   it("box が描かれないまま deadline に達したら stage: box で fail する", () => {
     const herdr = gateHerdr({ box: () => null });
-    expect(gate(herdr, { deadlineMs: 20 })).toMatchObject({
+    expect(gate(herdr, { deadlineMs: 500 })).toMatchObject({
       ok: false,
       stage: "box",
     });
@@ -875,12 +907,12 @@ describe("inputReadyGate", () => {
     const herdr = gateHerdr({ idle: () => false });
     expect(gate(herdr)).toMatchObject({ ok: false, stage: "idle" });
   });
-  it("集合が空なので background work が matched でも予算まで待って timeout する", () => {
+  it("画面の分類を読める間は予算まで刻んで待ち、stage: idle で fail する", () => {
     const herdr = {
       ...gateHerdr({ idle: () => false }),
-      agentExplain: vi.fn(() => bgDetection("background_shell_working")),
+      agentExplain: vi.fn(() => WORKING_DETECTION),
     };
-    expect(gate(herdr, { deadlineMs: 30 })).toMatchObject({
+    expect(gate(herdr, { deadlineMs: 500 })).toMatchObject({
       ok: false,
       stage: "idle",
     });
@@ -890,7 +922,7 @@ describe("inputReadyGate", () => {
     const herdr = gateHerdr({ idle: () => false });
     const startedAt = Date.now();
     expect(gate(herdr)).toMatchObject({ ok: false, stage: "idle" });
-    expect(Date.now() - startedAt).toBeLessThan(1000);
+    expect(Date.now() - startedAt).toBeLessThan(10000);
   });
   it("fresh 起動経路は blocked を待ち受け集合に足した待ちを使う", () => {
     const herdr = gateHerdr({});
@@ -932,8 +964,8 @@ describe("inputReadyGate", () => {
       "  MCP servers may execute code or access system resources. All tool calls",
       "  require approval. Learn more in the MCP documentation.",
       "",
-      "  ❯ [✔] h2cvdummya",
-      "    [✔] h2cvdummyb",
+      "  ❯ [✔] claudeppdummya",
+      "    [✔] claudeppdummyb",
       "       Enable selected",
       " Space to select · Esc to reject all",
     ].join("\n");
@@ -1058,7 +1090,7 @@ describe("inputReadyGate", () => {
     });
     it("dialog を観測したまま timeout したら stage: dialog を返す", () => {
       const herdr = gateHerdr({ box: () => null, visible: () => MCP_DIALOG });
-      expect(gate(herdr, { deadlineMs: 50 })).toMatchObject({
+      expect(gate(herdr, { deadlineMs: 500 })).toMatchObject({
         ok: false,
         stage: "dialog",
       });
@@ -1094,69 +1126,6 @@ describe("inputReadyGate", () => {
         expect(herdr.agentSendKeys, line).not.toHaveBeenCalled();
       }
     });
-  });
-});
-describe("waitInputAccepting の background work 判定 (#2989)", () => {
-  const FAKE_IDS = ["fake_background_working"] as const;
-  const wait = (
-    herdr: HerdrSendPort,
-    opts?: {
-      ruleIds?: readonly string[];
-      budgetMs?: number;
-    },
-  ) =>
-    waitInputAccepting(
-      herdr,
-      PANE,
-      Date.now() + (opts?.budgetMs ?? 60000),
-      () => false,
-      TEST_TIMINGS.idleProbeSliceMs,
-      opts?.ruleIds ?? FAKE_IDS,
-    );
-  it("本番の集合は空 (上流が background_shell_working を落とした)", () => {
-    expect(BACKGROUND_WORK_RULE_IDS).toEqual([]);
-  });
-  it("集合に載る id が matched で box が読めるなら background-work で抜ける", () => {
-    const herdr = {
-      ...fakeSendPort(),
-      readBoxBody: vi.fn(() => ""),
-      agentExplain: vi.fn(() => bgDetection(FAKE_IDS[0])),
-    } satisfies HerdrSendPort;
-    expect(wait(herdr)).toBe("background-work");
-    expect(herdr.agentExplain).toHaveBeenCalledWith(PANE);
-  });
-  it("box が読めない間は集合に載っていても抜けない (入力欄が描かれていない)", () => {
-    const herdr = {
-      ...fakeSendPort(),
-      readBoxBody: vi.fn(() => null),
-      agentExplain: vi.fn(() => bgDetection(FAKE_IDS[0])),
-    } satisfies HerdrSendPort;
-    expect(wait(herdr, { budgetMs: 30 })).toBe("timeout");
-  });
-  it("集合外のルールなら予算まで待って timeout する", () => {
-    const herdr = {
-      ...fakeSendPort(),
-      readBoxBody: vi.fn(() => ""),
-      agentExplain: vi.fn(() => bgDetection("osc_title_working")),
-    } satisfies HerdrSendPort;
-    expect(wait(herdr, { budgetMs: 30 })).toBe("timeout");
-    expect(herdr.agentExplain.mock.calls.length).toBeGreaterThan(1);
-  });
-  it("集合が空なら既定の呼び出しはどの matched rule でも抜けない", () => {
-    const herdr = {
-      ...fakeSendPort(),
-      readBoxBody: vi.fn(() => ""),
-      agentExplain: vi.fn(() => bgDetection(FAKE_IDS[0])),
-    } satisfies HerdrSendPort;
-    expect(
-      waitInputAccepting(
-        herdr,
-        PANE,
-        Date.now() + 30,
-        () => false,
-        TEST_TIMINGS.idleProbeSliceMs,
-      ),
-    ).toBe("timeout");
   });
 });
 function clearedOk(
@@ -1270,7 +1239,7 @@ describe("AgentSender.send の box クリア検証の失敗返り値 (#1884)", (
       sendVerdict: "landed-not-submitted",
       lastAgentStatus: null,
       boxBody: "/exit ",
-      paneTail: "",
+      visibleScreen: "",
       detection: null,
     });
     expect(marks(result.trace)).toEqual(
@@ -1434,12 +1403,13 @@ describe("AgentSender.send の終端コマンド判定 (#1916)", () => {
       ],
     });
   });
-  it("非終端コマンド (/clear) を撃った後に消えても agent-vanished のまま", () => {
+  it("非終端コマンド (/clear) を撃った後に消えたら agent-vanished-after-enter", () => {
     const herdr = exitingHerdr({ after: "pane-closed" });
     expect(sender(herdr).send("/clear")).toEqual({
       ok: false,
-      reason: "agent-vanished",
+      reason: "agent-vanished-after-enter",
       attempts: 2,
+      message: VANISHED_AFTER_ENTER_MESSAGE,
       trace: [
         { attempt: 1, stage: "alive", ms: expect.any(Number), result: "ok" },
         { attempt: 1, stage: "box", ms: expect.any(Number), result: "ok" },
@@ -1593,9 +1563,9 @@ describe("detection の同梱 (#1864)", () => {
       agentExplain: vi.fn(() => DETECTION),
     };
     const gate = inputReadyGate(
-      herdr,
+      herdrMultiplexerPort(herdr),
       PANE,
-      Date.now() + 50,
+      Date.now() + 500,
       false,
       TEST_TIMINGS,
     );

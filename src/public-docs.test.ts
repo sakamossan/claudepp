@@ -1,23 +1,41 @@
-import type { HerdrPort } from "./launcher.js";
+import type { HerdrPort } from "./herdr-adapter.js";
+import type { RexPort } from "./rex-adapter.js";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { fakeHerdrPort } from "./__tests__/fakes.js";
-import { AGENT_NAME_MAX, AGENT_NAME_RE, PANE_ID_RE, run } from "./cli.js";
+import {
+  BLOCK,
+  execNg,
+  execOk,
+  fakeExec,
+  fakeHerdrPort,
+  fakeRexPort,
+  rexSessions,
+} from "./__tests__/fakes.js";
+import { runWithAnyCwd as run } from "./__tests__/run-cli.js";
+import { AGENT_NAME_MAX, AGENT_NAME_RE, PANE_ID_RE } from "./cli.js";
 import {
   ERROR_TOPIC,
   EVIDENCE_ADVICE,
   hintFor,
+  MULTIPLEXER_OPERATIONS,
   PROVENANCE,
   resolveTopic,
   SEND_VERDICT_ADVICE,
   TOPICS,
   VERIFY_ADVICE,
 } from "./explain.js";
-import { deriveAgentName } from "./launch.js";
+import { deriveAgentName } from "./launch-herdr.js";
+import { DEFAULT_MULTIPLEXER } from "./multiplexer-port.js";
+import { RexAdapter } from "./rex-adapter.js";
 import { TURNLESS_SLASH_COMMANDS } from "./sender.js";
-import { ALL_STAGES, INPUT_READY_STAGE_IDS, TRACE_RESULTS } from "./stages.js";
+import {
+  ALL_STAGES,
+  INPUT_READY_STAGE_IDS,
+  REX_LAUNCH_STAGES,
+  TRACE_RESULTS,
+} from "./stages.js";
 
 const PKG_DIR = join(dirname(fileURLToPath(import.meta.url)), "..");
 const README = readFileSync(join(PKG_DIR, "README.md"), "utf8");
@@ -38,6 +56,7 @@ type Catalog = {
     summary: string;
   }[];
 };
+const flagName = (flag: { name: string }): string => flag.name.split(" ")[0]!;
 const CATALOG = JSON.parse(run(["--help"]).stdout) as Catalog;
 const CATALOG_PROSE = [
   CATALOG.target,
@@ -80,7 +99,7 @@ const seeAlsoEntries = (body: string[]): string[] => {
         .filter(Boolean);
 };
 const isUsageEntry = (entry: string): boolean =>
-  /^h2cv (?!explain\b)/.test(entry);
+  /^claudepp (?!explain\b)/.test(entry);
 const inlineCode = (md: string): string[] => [
   ...new Set([...md.matchAll(/`([^`\n]+)`/g)].map((m) => m[1]!)),
 ];
@@ -104,7 +123,7 @@ const vocabulary = new Set([
     .flatMap(kebabWords),
   ...kebabWords(deriveAgentName("w0:p0")),
 ]);
-const NOT_H2CV_VOCABULARY = ["herdr", "claude"];
+const NOT_CLAUDEPP_VOCABULARY = ["herdr", "rex", "claude"];
 describe("turnless コマンド一覧", () => {
   it.each([
     ["README", README_PROSE],
@@ -218,12 +237,12 @@ describe("agentName の生成名", () => {
     ["--help の CATALOG", CATALOG_PROSE],
     ["explain", EXPLAIN_PROSE],
   ])("%s の生成名テンプレートが deriveAgentName と一致する", (_, text) => {
-    const shapes = [...text.matchAll(/h2cv-w<[^<>]+>-p<[^<>]+>/g)].map(
+    const shapes = [...text.matchAll(/claudepp-w<[^<>]+>-p<[^<>]+>/g)].map(
       (m) => m[0],
     );
     expect(shapes, "生成名テンプレートが見つからない").not.toHaveLength(0);
     for (const shape of shapes) {
-      const paneShape = shape.replace(/^h2cv-/, "").replace("-p", ":p");
+      const paneShape = shape.replace(/^claudepp-/, "").replace("-p", ":p");
       expect(deriveAgentName(fillPlaceholders(paneShape))).toBe(
         fillPlaceholders(shape),
       );
@@ -231,21 +250,23 @@ describe("agentName の生成名", () => {
   });
 });
 describe("explain のトピック名", () => {
-  it("README が挙げる `h2cv explain <arg>` の引数がすべて解決する", () => {
-    const args = [...README.matchAll(/h2cv explain ([a-z][a-z0-9-]*)/g)].map(
-      (m) => m[1]!,
-    );
+  it("README が挙げる `claudepp explain <arg>` の引数がすべて解決する", () => {
+    const args = [
+      ...README.matchAll(/claudepp explain ([a-z][a-z0-9-]*)/g),
+    ].map((m) => m[1]!);
     expect(args, "explain の使用例が見つからない").not.toHaveLength(0);
     for (const arg of args)
       expect(resolveTopic(arg), `${arg} が解決しない`).not.toBeNull();
   });
   it("explain が挙げるトピックへの導線がすべて解決する", () => {
     const args = [
-      ...[...EXPLAIN_PROSE.matchAll(/h2cv explain ([a-z][a-z0-9-]*)/g)].map(
+      ...[...EXPLAIN_PROSE.matchAll(/claudepp explain ([a-z][a-z0-9-]*)/g)].map(
         (m) => m[1]!,
       ),
       ...EXPLAIN.flatMap((t) => seeAlsoEntries(t.body))
-        .filter((entry) => !isUsageEntry(entry) && !entry.startsWith("h2cv "))
+        .filter(
+          (entry) => !isUsageEntry(entry) && !entry.startsWith("claudepp "),
+        )
         .map((entry) => entry.match(/^[a-z][a-z0-9-]*/)?.[0] ?? entry),
     ];
     expect(args, "トピックへの導線が見つからない").not.toHaveLength(0);
@@ -258,14 +279,11 @@ describe("explain のトピック名", () => {
     );
     expect(usages, "usage の導線が見つからない").not.toHaveLength(0);
     for (const usage of usages) {
-      const name = usage.match(/^h2cv ([a-z][a-z0-9-]*)/)![1]!;
+      const name = usage.match(/^claudepp ([a-z][a-z0-9-]*)/)![1]!;
       const command = CATALOG.commands.find((c) => c.name === name);
       expect(command, `${name} が CATALOG に無い`).toBeDefined();
       for (const flag of usage.match(/--[a-z][a-z0-9-]*/g) ?? [])
-        expect(
-          command!.flags.map((f) => f.name.split(" ")[0]),
-          `${name} ${flag}`,
-        ).toContain(flag);
+        expect(command!.flags.map(flagName), `${name} ${flag}`).toContain(flag);
     }
   });
 });
@@ -276,7 +294,9 @@ describe("kebab-case の語彙", () => {
   ])("%s の inline code の kebab-case 語がすべて実装に実在する", (_, text) => {
     const unknown = inlineCode(text)
       .flatMap(kebabWords)
-      .filter((w) => !vocabulary.has(w) && !NOT_H2CV_VOCABULARY.includes(w));
+      .filter(
+        (w) => !vocabulary.has(w) && !NOT_CLAUDEPP_VOCABULARY.includes(w),
+      );
     expect([...new Set(unknown)]).toEqual([]);
   });
 });
@@ -294,7 +314,29 @@ const unverifiedHerdr = (): HerdrPort => ({
   waitWorking: () => false,
 });
 const emitted = (herdr: HerdrPort): Record<string, unknown> =>
-  JSON.parse(run(["send", "--pane", PANE, "hello"], herdr).stdout);
+  JSON.parse(run(["send", "--pane", PANE, "hello"], { herdr }).stdout);
+const emittedOnRex = (
+  over: Partial<RexPort> = {},
+  argv = ["send", "--block", BLOCK, "hello"],
+): Record<string, unknown> =>
+  JSON.parse(run(argv, { rex: fakeRexPort(over) }).stdout);
+const LAUNCH_ON_DEFAULT = ["launch", "--cwd", "/w"];
+const rexSamples = (): Record<string, unknown>[] => [
+  emittedOnRex(),
+  emittedOnRex({ waitWorking: () => false }),
+  emittedOnRex({}, LAUNCH_ON_DEFAULT),
+  emittedOnRex(rexSessions("a", "b"), LAUNCH_ON_DEFAULT),
+  emittedOnRex(
+    {
+      runClaudeInNewBlock: () => ({
+        ok: false,
+        serverDown: false,
+        stderr: "boom",
+      }),
+    },
+    LAUNCH_ON_DEFAULT,
+  ),
+];
 const emittedKeys = (): Set<string> => {
   const launchable = (): HerdrPort => ({
     ...liveHerdr(),
@@ -305,11 +347,20 @@ const emittedKeys = (): Set<string> => {
     emitted(unverifiedHerdr()),
     JSON.parse(
       run(
-        ["launch", "--cwd", "/wt/owner/repo/1", "--prompt", "hi"],
-        launchable(),
+        [
+          "launch",
+          "--multiplexer",
+          "herdr",
+          "--cwd",
+          "/wt/owner/repo/1",
+          "--prompt",
+          "hi",
+        ],
+        { herdr: launchable() },
       ).stdout,
     ),
     JSON.parse(run(["frobnicate"]).stdout),
+    ...rexSamples(),
   ];
   const keys = new Set<string>();
   const walk = (value: unknown): void => {
@@ -332,6 +383,9 @@ describe("explain の語彙", () => {
     ["sendVerdict", Object.keys(SEND_VERDICT_ADVICE)],
     ["verify", Object.keys(VERIFY_ADVICE)],
     ["trace の result", Object.keys(TRACE_RESULTS)],
+    ["フラグ名", CATALOG.commands.flatMap((c) => c.flags.map(flagName))],
+    ["rex の出力キー", rexSamples().flatMap((s) => Object.keys(s))],
+    ["宛先の環境変数", ["REX_BLOCK", "HERDR_PANE_ID"]],
   ])("実装の %s がすべて explain のどこかに出る", (_, words) => {
     const missing = [...new Set(words)].filter((w) => !EXPLAIN_ALL.includes(w));
     expect(missing).toEqual([]);
@@ -344,9 +398,65 @@ describe("explain の語彙", () => {
         (c) =>
           !keys.has(c) &&
           !vocabulary.has(c) &&
-          !NOT_H2CV_VOCABULARY.includes(c),
+          !NOT_CLAUDEPP_VOCABULARY.includes(c),
       );
     expect([...new Set(unknown)]).toEqual([]);
+  });
+});
+describe("operations テーブルの rex 列", () => {
+  it("RexAdapter が実行する rex のサブコマンドがすべて載っている", () => {
+    const commands = new Set<string>();
+    const adapter = new RexAdapter(
+      fakeExec((_, [autostart, ...args]) => {
+        expect(autostart).toBe("--autostart=false");
+        commands.add(
+          args[0] !== "block"
+            ? `rex ${args[0]}`
+            : args[1] === "call"
+              ? `rex block call -b <block> ${args[4]}`
+              : `rex block ${args[1]}`,
+        );
+        return args[4] === "size" ? execOk('{"rows":1}') : execNg();
+      }),
+    );
+    const calls: Record<Exclude<keyof RexAdapter, symbol>, () => unknown> = {
+      blockGet: () => adapter.blockGet(BLOCK),
+      waitIdle: () => adapter.waitIdle(BLOCK, 0),
+      waitIdleOrBlocked: () => adapter.waitIdleOrBlocked(BLOCK, 0),
+      waitWorking: () => adapter.waitWorking(BLOCK, 0),
+      readVisible: () => adapter.readVisible(BLOCK),
+      readBox: () => adapter.readBox(BLOCK),
+      readBoxBody: () => adapter.readBoxBody(BLOCK),
+      blockSendKey: () => adapter.blockSendKey(BLOCK, "enter"),
+      blockSendText: () => adapter.blockSendText(BLOCK, "x"),
+      blockSendTextThenEnter: () => adapter.blockSendTextThenEnter(BLOCK, "x"),
+      resolveBlockId: () => adapter.resolveBlockId(BLOCK),
+      listSessions: () => adapter.listSessions(),
+      runClaudeInNewBlock: () =>
+        adapter.runClaudeInNewBlock("s", "l", "/w", []),
+    };
+    for (const call of Object.values(calls)) call();
+    const documented = Object.values(MULTIPLEXER_OPERATIONS).map((o) => o.rex);
+    const missing = [...commands].filter(
+      (c) =>
+        !documented.some((d) => `${d} `.replaceAll(",", " ").includes(`${c} `)),
+    );
+    expect(commands.size).toBeGreaterThan(0);
+    expect(missing).toEqual([]);
+  });
+});
+describe("rex の run stage", () => {
+  it("predicate が書く rex run の argv が RexAdapter の実際の argv と一致する", () => {
+    let argv: string[] = [];
+    new RexAdapter(
+      fakeExec((_, args) => {
+        argv = args;
+        return execNg();
+      }),
+    ).runClaudeInNewBlock("<session>", "<label>", "<cwd>", ["<argv>"]);
+    expect(REX_LAUNCH_STAGES[0].predicate).toContain(
+      `\`rex ${argv.slice(1).join(" ")}\``,
+    );
   });
 });
 describe("explain が名指しする実装シンボル", () => {
@@ -373,7 +483,7 @@ describe("PROVENANCE の網羅", () => {
   it("実出力の全キーが由来の表に載っている", () => {
     const covered = new Set(
       Object.keys(PROVENANCE).flatMap(
-        (key) => key.match(/[A-Za-z][A-Za-z0-9]*/g) ?? [],
+        (key) => key.match(/[A-Za-z][A-Za-z0-9_]*/g) ?? [],
       ),
     );
     const missing = [...emittedKeys()].filter((k) => !covered.has(k));
@@ -403,36 +513,38 @@ describe("出力 JSON の写し", () => {
         expect(vocabulary, `${key}: ${value}`).toContain(value);
     }
   };
-  it.each([
-    ["成功", "success", liveHerdr],
-    ["失敗", "failure", unverifiedHerdr],
-  ] as const)(
+  const realOutputFor = (block: Record<string, unknown>) => {
+    const ok = block["ok"] === true;
+    return "target" in block
+      ? emitted(ok ? liveHerdr() : unverifiedHerdr())
+      : emittedOnRex(ok ? {} : { waitWorking: () => false });
+  };
+  it.each(["success", "failure"] as const)(
     "README の %s ブロックのキーが実出力に実在する",
-    (_, kind, herdr) => {
-      const real = emitted(herdr());
+    (kind) => {
       expect(shown[kind], "json ブロックが見つからない").not.toHaveLength(0);
-      for (const block of shown[kind])
+      for (const block of shown[kind]) {
+        const real = realOutputFor(block);
         for (const key of Object.keys(block))
           expect(real, key).toHaveProperty(key);
+      }
     },
   );
-  it.each([
-    ["成功", "success", liveHerdr],
-    ["失敗", "failure", unverifiedHerdr],
-  ] as const)(
+  it.each(["success", "failure"] as const)(
     "README の %s ブロックの trace 行が実出力と同じ形をしている",
-    (_, kind, herdr) => {
-      const realRows = (emitted(herdr())["trace"] ?? []) as Record<
-        string,
-        unknown
-      >[];
-      for (const block of shown[kind])
+    (kind) => {
+      for (const block of shown[kind]) {
+        const realRows = (realOutputFor(block)["trace"] ?? []) as Record<
+          string,
+          unknown
+        >[];
         for (const row of (block["trace"] ?? []) as Record<string, unknown>[]) {
           expect(realRows, "実出力に trace 行が無い").not.toHaveLength(0);
           for (const key of Object.keys(row))
             expect(realRows[0], key).toHaveProperty(key);
           checkVocabulary(row);
         }
+      }
     },
   );
   it("README が挙げる値がすべて実装の語彙に実在する", () => {
@@ -447,7 +559,7 @@ describe("出力 JSON の写し", () => {
         (c) =>
           !keys.has(c) &&
           !vocabulary.has(c) &&
-          !NOT_H2CV_VOCABULARY.includes(c),
+          !NOT_CLAUDEPP_VOCABULARY.includes(c),
       );
     expect([...new Set(unknown)]).toEqual([]);
   });
@@ -457,6 +569,51 @@ describe("出力 JSON の写し", () => {
         expect(block["hint"]).toBe(
           hintFor(block["error"] as Parameters<typeof hintFor>[0]),
         );
+  });
+});
+describe("README のコマンド例", () => {
+  const examples = [...README.matchAll(/^```\w*\n([\s\S]*?)^```/gm)]
+    .flatMap((m) => m[1]!.replace(/\\\n/g, " ").split("\n"))
+    .flatMap((line) => {
+      const m = line
+        .replace(/'[^']*'|"[^"]*"/g, "''")
+        .match(/\bclaudepp ([a-z][a-z-]*)([^|)#]*)/);
+      const command = m && CATALOG.commands.find((c) => c.name === m[1]);
+      if (!command) return [];
+      const own = m[2]!.split(/\s--(?:\s|$)/)[0]!;
+      return [{ line, command, own }];
+    });
+  const flagsIn = (own: string) => own.match(/--[a-z][a-z-]*/g) ?? [];
+  const summaryOf = (command: Catalog["commands"][number], flag: string) =>
+    command.flags.find((f) => flagName(f) === flag)?.summary;
+  it("フラグがすべて CATALOG の該当コマンドに実在する", () => {
+    expect(examples, "コマンド例が見つからない").not.toHaveLength(0);
+    for (const { line, command, own } of examples)
+      for (const flag of flagsIn(own))
+        expect(summaryOf(command, flag), `${flag}: ${line}`).toBeDefined();
+  });
+  it("launch の片方専用のフラグが、起動先のマルチプレクサーと一致する", () => {
+    const launches = examples.filter(
+      ({ command }) => command.name === "launch",
+    );
+    const onHerdr = ({ own }: { own: string }) =>
+      own.includes("--multiplexer herdr");
+    expect(launches.filter(onHerdr), "herdr の例が無い").not.toHaveLength(0);
+    for (const example of launches)
+      for (const flag of flagsIn(example.own))
+        expect(summaryOf(example.command, flag), example.line).not.toMatch(
+          onHerdr(example) ? /^rex only\./ : /^herdr only\./,
+        );
+  });
+  it("CATALOG が書く --multiplexer のデフォルトで、フラグ無しの launch が動く", () => {
+    const launch = CATALOG.commands.find((c) => c.name === "launch")!;
+    expect(summaryOf(launch, "--multiplexer")).toContain(
+      `Defaults to ${DEFAULT_MULTIPLEXER}.`,
+    );
+    expect(emittedOnRex({}, LAUNCH_ON_DEFAULT)).toMatchObject({
+      ok: true,
+      block: BLOCK,
+    });
   });
 });
 describe("パッケージのメタデータ", () => {

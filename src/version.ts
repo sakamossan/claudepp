@@ -1,1 +1,1 @@
-export const H2CV_VERSION = "0.5.10";
+export const CLAUDEPP_VERSION = "0.6.0";

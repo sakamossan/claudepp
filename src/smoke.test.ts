@@ -1,69 +1,14 @@
-import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, parse } from "node:path";
-import { fileURLToPath } from "node:url";
-import { promisify } from "node:util";
 import { beforeAll, describe, expect, test } from "vitest";
-import { BACKGROUND_WORK_RULE_IDS } from "./sender.js";
+import { buildDist, capture, claudepp } from "./__tests__/dist-cli.js";
 
 const exTest = test.skipIf(!process.env.EXTERNAL);
-const execFileAsync = promisify(execFile);
-const PKG_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
-const H2CV_BIN = join(PKG_ROOT, "dist", "bin", "h2cv.js");
 const LAUNCH_TEST_TIMEOUT_MS = 7 * 60 * 1000;
 const SMOKE_PROMPT = "ok とだけ返してください。ツールは使わないでください";
 const LONG_SMOKE_PROMPT = `${"filler ".repeat(180)}ここまでの filler は無視して、ok とだけ返してください。ツールは使わないでください`;
-type Captured = {
-  code: number;
-  stdout: string;
-  stderr: string;
-};
-async function capture(
-  file: string,
-  args: string[],
-  opts: {
-    cwd?: string;
-    timeoutMs?: number;
-  } = {},
-): Promise<Captured> {
-  try {
-    const { stdout, stderr } = await execFileAsync(file, args, {
-      maxBuffer: 32 * 1024 * 1024,
-      ...(opts.cwd === undefined ? {} : { cwd: opts.cwd }),
-      ...(opts.timeoutMs === undefined ? {} : { timeout: opts.timeoutMs }),
-    });
-    return { code: 0, stdout, stderr };
-  } catch (e) {
-    const err = e as {
-      code?: number;
-      stdout?: string;
-      stderr?: string;
-    };
-    return {
-      code: typeof err.code === "number" ? err.code : 1,
-      stdout: err.stdout ?? "",
-      stderr: err.stderr ?? "",
-    };
-  }
-}
-async function h2cv(args: string[]): Promise<
-  Captured & {
-    json: Record<string, unknown>;
-  }
-> {
-  const r = await capture(process.execPath, [H2CV_BIN, ...args]);
-  let json: Record<string, unknown>;
-  try {
-    json = JSON.parse(r.stdout);
-  } catch {
-    throw new Error(
-      `h2cv ${args.join(" ")}: stdout が JSON として読めない (exit=${r.code})\n--- stdout ---\n${r.stdout}\n--- stderr ---\n${r.stderr}`,
-    );
-  }
-  return { ...r, json };
-}
 function launchedMessage(launched: {
   stderr: string;
   json: Record<string, unknown>;
@@ -182,68 +127,25 @@ async function makeTrustedCwd(prefix: string): Promise<string> {
 }
 async function makeUntrustedCwd(): Promise<string> {
   const cwd = await realpath(
-    await mkdtemp(join(homedir(), "h2cv-smoke-untrusted-")),
+    await mkdtemp(join(homedir(), "claudepp-smoke-untrusted-")),
   );
   const inited = await capture("git", ["init", "--quiet", cwd]);
   expect(inited.code, inited.stderr).toBe(0);
   await expectUntrusted(cwd);
   return cwd;
 }
-describe("h2cv 実機スモーク (EXTERNAL)", () => {
-  beforeAll(async () => {
-    if (!process.env.EXTERNAL) return;
-    if (process.env.H2CV_SMOKE_SKIP_BUILD === "1") return;
-    const built = await capture("npm", ["run", "build"], {
-      cwd: PKG_ROOT,
-      timeoutMs: 300000,
-    });
-    expect(
-      built.code,
-      `dist のビルドに失敗した\n${built.stdout}\n${built.stderr}`,
-    ).toBe(0);
-  }, 300000);
-  exTest("BACKGROUND_WORK_RULE_IDS が実機の manifest に実在する", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "h2cv-smoke-manifest-"));
-    let manifest: string;
-    let ruleIds: string[];
-    try {
-      const fixture = join(dir, "screen.txt");
-      await writeFile(fixture, "hello\n", "utf8");
-      const explained = await capture("herdr", [
-        "agent",
-        "explain",
-        "--file",
-        fixture,
-        "--agent",
-        "claude",
-        "--json",
-      ]);
-      expect(explained.code, explained.stderr).toBe(0);
-      const parsed = JSON.parse(explained.stdout);
-      manifest = String(parsed.manifest_version ?? "");
-      ruleIds = (parsed.evaluated_rules ?? []).map((r: { id: string }) =>
-        String(r.id),
-      );
-    } finally {
-      await rm(dir, { recursive: true, force: true });
-    }
-    expect(
-      ruleIds.length,
-      "evaluated_rules が空 (manifest の読み方が変わった)",
-    ).toBeGreaterThan(0);
-    expect(
-      BACKGROUND_WORK_RULE_IDS.filter((id) => !ruleIds.includes(id)),
-      `BACKGROUND_WORK_RULE_IDS に manifest ${manifest} で実在しない id がある。上流がルールを落としたか改名した`,
-    ).toEqual([]);
-  });
+describe("claudepp 実機スモーク (EXTERNAL)", () => {
+  beforeAll(buildDist, 300000);
   exTest(
     "未 trust な cwd では Enter を撃たず untrusted-workspace で止まり、claude は生き残る",
     async () => {
-      const agentName = `h2cv-untrusted-${randomUUID().slice(0, 8)}`;
+      const agentName = `claudepp-untrusted-${randomUUID().slice(0, 8)}`;
       const cwd = await makeUntrustedCwd();
       try {
-        const launched = await h2cv([
+        const launched = await claudepp([
           "launch",
+          "--multiplexer",
+          "herdr",
           "--cwd",
           cwd,
           "--agent-name",
@@ -259,7 +161,7 @@ describe("h2cv 実機スモーク (EXTERNAL)", () => {
           error: "untrusted-workspace",
           stage: "dialog",
           agentName,
-          hint: "h2cv explain input-ready",
+          hint: "claudepp explain input-ready",
         });
         expect(launched.code).toBe(1);
         expect(
@@ -274,13 +176,13 @@ describe("h2cv 実機スモーク (EXTERNAL)", () => {
         ).toContainEqual(
           expect.objectContaining({ stage: "dialog", result: "fail-closed" }),
         );
-        const paneTail = String(launched.json["paneTail"] ?? "");
-        const cursor = paneTail
+        const visibleScreen = String(launched.json["visibleScreen"] ?? "");
+        const cursor = visibleScreen
           .split("\n")
           .filter((line) => line.includes("❯"))
           .map((line) => line.trim());
-        expect(cursor, paneTail).toEqual(["❯ No, exit"]);
-        expect(paneTail).toContain("Yes, I trust this folder");
+        expect(cursor, visibleScreen).toEqual(["❯ No, exit"]);
+        expect(visibleScreen).toContain("Yes, I trust this folder");
         const pane = String(launched.json["pane"] ?? "");
         const alive = await capture("herdr", ["agent", "get", pane]);
         expect(alive.code, alive.stdout || alive.stderr).toBe(0);
@@ -299,11 +201,13 @@ describe("h2cv 実機スモーク (EXTERNAL)", () => {
   exTest(
     "dist の CLI で launch → send + read-back 検証 → 不在確認まで通る",
     async () => {
-      const agentName = `h2cv-smoke-${randomUUID().slice(0, 8)}`;
-      const cwd = await makeTrustedCwd("h2cv-smoke-");
+      const agentName = `claudepp-smoke-${randomUUID().slice(0, 8)}`;
+      const cwd = await makeTrustedCwd("claudepp-smoke-");
       try {
-        const launched = await h2cv([
+        const launched = await claudepp([
           "launch",
+          "--multiplexer",
+          "herdr",
           "--cwd",
           cwd,
           "--agent-name",
@@ -349,11 +253,13 @@ describe("h2cv 実機スモーク (EXTERNAL)", () => {
   exTest(
     "1 write で割れる長さの本文も chunk 送出で欠けずに届く",
     async () => {
-      const agentName = `h2cv-smoke-long-${randomUUID().slice(0, 8)}`;
-      const cwd = await makeTrustedCwd("h2cv-smoke-long-");
+      const agentName = `claudepp-smoke-long-${randomUUID().slice(0, 8)}`;
+      const cwd = await makeTrustedCwd("claudepp-smoke-long-");
       try {
-        const launched = await h2cv([
+        const launched = await claudepp([
           "launch",
+          "--multiplexer",
+          "herdr",
           "--cwd",
           cwd,
           "--agent-name",

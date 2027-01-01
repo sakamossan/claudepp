@@ -2,10 +2,20 @@ import type { HerdrSendPort } from "./herdr-adapter.js";
 import type { SelfSendEnv } from "./self-send.js";
 import { tmpdir } from "node:os";
 import { describe, expect, it } from "vitest";
-import { fakeSendPort } from "./__tests__/fakes.js";
+import {
+  BLOCK,
+  blockStatus,
+  fakeRexSendPort,
+  fakeSendPort,
+  herdrVanishingAfterEnter,
+} from "./__tests__/fakes.js";
+import { useVirtualClock } from "./__tests__/virtual-clock.js";
 import { selfSend, selfSendWatchLog } from "./self-send.js";
+import { VANISHED_AFTER_ENTER_MESSAGE } from "./sender.js";
 
+useVirtualClock();
 const PANE = "w1:p1";
+type SelfSendPorts = Parameters<typeof selfSend>[1];
 function env(over: Partial<SelfSendEnv> = {}): SelfSendEnv & {
   armed: {
     prompts: string[];
@@ -17,27 +27,31 @@ function env(over: Partial<SelfSendEnv> = {}): SelfSendEnv & {
     logPath: string;
   }[] = [];
   return {
-    pane: PANE,
+    herdrPaneId: PANE,
+    rexBlock: null,
     arm: (prompts, logPath) => armed.push({ prompts, logPath }),
     armed,
     ...over,
   };
 }
-function herdr(over: Partial<HerdrSendPort> = {}): HerdrSendPort {
+function herdr(over: Partial<HerdrSendPort> = {}): SelfSendPorts {
   return {
-    ...fakeSendPort(),
-    agentGet: () => ({
-      agent: "claude",
-      agent_status: "idle",
-      pane_id: PANE,
-    }),
-    ...over,
+    rex: fakeRexSendPort(),
+    herdr: {
+      ...fakeSendPort(),
+      agentGet: () => ({
+        agent: "claude",
+        agent_status: "idle",
+        pane_id: PANE,
+      }),
+      ...over,
+    },
   };
 }
 function exitingHerdr(
   over: Partial<HerdrSendPort> = {},
   typed: string[] = [],
-): HerdrSendPort {
+): SelfSendPorts {
   let exited = false;
   return herdr({
     paneRun: (_pane: string, text: string) => {
@@ -102,7 +116,7 @@ describe("selfSend (武装モード)", () => {
     expect(e.armed).toEqual([]);
   });
   it("pane が取れなければ usage (実行環境に宛先が無い)", () => {
-    const r = selfSend(["/exit"], herdr(), env({ pane: null }));
+    const r = selfSend(["/exit"], herdr(), env({ herdrPaneId: null }));
     expect(r).toMatchObject({ ok: false, error: "usage" });
   });
   it("平文とスラッシュ以外は usage (send の担当領域)", () => {
@@ -285,6 +299,19 @@ describe("selfSend (watcher モード)", () => {
       payload: { stage: "alive" },
     });
   });
+  it("Enter の後に宛先が消えたら agent-vanished-after-enter で、受理の可能性を案内する", () => {
+    const r = selfSend(
+      ["--watch", "/my-skill 1"],
+      herdr(herdrVanishingAfterEnter(PANE)),
+      env(),
+    );
+    expect(r).toMatchObject({
+      ok: false,
+      error: "agent-vanished-after-enter",
+      payload: { stage: "alive", message: VANISHED_AFTER_ENTER_MESSAGE },
+    });
+    expect(!r.ok && r.summary).toContain("may have been accepted");
+  });
   it("submit を確認できなければ send-unverified に止まった段が載る (#2630)", () => {
     const r = selfSend(
       ["--watch", "/my-skill 1"],
@@ -308,8 +335,139 @@ describe("selfSend (watcher モード)", () => {
 describe("selfSendWatchLog", () => {
   it("pane 別に割り、id の記号はファイル名として安全な文字へ潰す", () => {
     expect(selfSendWatchLog("w1:p2")).toBe(
-      `${tmpdir()}/h2cv-self-send-watch-w1_p2.log`,
+      `${tmpdir()}/claudepp-self-send-watch-w1_p2.log`,
     );
     expect(selfSendWatchLog("w1:p2")).not.toBe(selfSendWatchLog("w1:p3"));
+  });
+});
+describe("selfSend の宛先の判定", () => {
+  it("$REX_BLOCK だけがあれば rex のブロックへ送り、block を返す", () => {
+    const e = env({ herdrPaneId: null, rexBlock: BLOCK });
+    expect(selfSend(["/exit"], herdr(), e)).toEqual({
+      ok: true,
+      payload: { block: BLOCK, prompts: ["/exit"], armed: true },
+    });
+    expect(e.armed[0]?.logPath).toBe(selfSendWatchLog(BLOCK));
+  });
+  it("rex の watcher は rex のポートで送り、herdr には触れない", () => {
+    let exited = false;
+    const typed: string[] = [];
+    const herdrPort = new Proxy({} as HerdrSendPort, {
+      get: () => {
+        throw new Error("herdr を呼び出した");
+      },
+    });
+    const rex = {
+      ...fakeRexSendPort(),
+      blockGet: () => (exited ? null : blockStatus("done")),
+      blockSendTextThenEnter: (_block: string, text: string) => {
+        typed.push(text);
+        exited = true;
+      },
+    };
+    expect(
+      selfSend(
+        ["--watch", "/exit"],
+        { herdr: herdrPort, rex },
+        env({ herdrPaneId: null, rexBlock: BLOCK }),
+      ),
+    ).toEqual({
+      ok: true,
+      payload: {
+        block: BLOCK,
+        prompts: ["/exit"],
+        sent: [{ prompt: "/exit", evidence: "rex-program-gone" }],
+      },
+    });
+    expect(typed).toEqual(["/exit "]);
+  });
+  function watchOnRex(
+    prompts: string[],
+    port: (typed: string[]) => Partial<ReturnType<typeof fakeRexSendPort>>,
+  ) {
+    const typed: string[] = [];
+    const rex = {
+      ...fakeRexSendPort(),
+      blockSendTextThenEnter: (_block: string, text: string) => {
+        typed.push(text);
+      },
+      ...port(typed),
+    };
+    const result = selfSend(
+      ["--watch", ...prompts],
+      { ...herdr(), rex },
+      env({ herdrPaneId: null, rexBlock: BLOCK }),
+    );
+    return { result, typed };
+  }
+  it("rex の watcher は、ターンが終わらないままブロックが消えると not-ready (stage=idle) で送信しない", () => {
+    const { result, typed } = watchOnRex(["/exit"], () => ({
+      waitIdle: () => false,
+      blockGet: () => null,
+    }));
+    expect(result).toMatchObject({
+      ok: false,
+      error: "not-ready",
+      payload: {
+        block: BLOCK,
+        prompts: ["/exit"],
+        stage: "idle",
+        timeoutMs: expect.any(Number),
+        elapsedMs: expect.any(Number),
+      },
+    });
+    expect(typed).toEqual([]);
+  });
+  it("rex の watcher は複数のコマンドを順に送り、成立した証拠を送信順に返す", () => {
+    const { result, typed } = watchOnRex(
+      ["/rename [exiting]my-session", "/exit"],
+      (typed) => ({
+        blockGet: () => (typed.includes("/exit ") ? null : blockStatus("idle")),
+      }),
+    );
+    expect(result).toMatchObject({
+      ok: true,
+      payload: {
+        block: BLOCK,
+        prompts: ["/rename [exiting]my-session", "/exit"],
+        sent: [
+          {
+            prompt: "/rename [exiting]my-session",
+            evidence: "claude-box-cleared",
+          },
+          { prompt: "/exit", evidence: "rex-program-gone" },
+        ],
+      },
+    });
+    expect(typed).toEqual(["/rename [exiting]my-session ", "/exit "]);
+  });
+  it("rex の watcher は途中で失敗したら残りを送らず、sent と failedAt を載せる", () => {
+    const { result, typed } = watchOnRex(["/clear", "/exit"], (typed) => ({
+      blockGet: () => (typed.length >= 1 ? null : blockStatus("idle")),
+    }));
+    expect(result).toMatchObject({
+      ok: false,
+      error: "agent-vanished",
+      payload: {
+        stage: "alive",
+        prompts: ["/clear", "/exit"],
+        prompt: "/exit",
+        failedAt: 2,
+        sent: [{ prompt: "/clear", evidence: "claude-box-cleared" }],
+      },
+    });
+    expect(typed).toEqual(["/clear "]);
+  });
+  it.each([
+    ["両方ある", PANE, BLOCK],
+    ["どちらも無い", null, null],
+  ])("%s なら watcher を起こさず usage を返す", (_, herdrPaneId, rexBlock) => {
+    const e = env({ herdrPaneId, rexBlock });
+    const r = selfSend(["/exit"], herdr(), e);
+    expect(r).toMatchObject({ ok: false, error: "usage" });
+    expect(!r.ok && r.payload.detail).toMatch(
+      /\$HERDR_PANE_ID and \$REX_BLOCK/,
+    );
+    expect(e.armed).toEqual([]);
   });
 });

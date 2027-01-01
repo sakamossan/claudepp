@@ -1,66 +1,61 @@
+import type { ErrorCode } from "./explain.js";
 import type {
-  AgentStartResult,
-  HerdrLaunchPort,
-  HerdrSendPort,
-  ScreenDetection,
-  TabCreateResult,
-} from "./herdr-adapter.js";
+  FailureDiagnostics,
+  MultiplexerPort,
+} from "./multiplexer-port.js";
 import type { StageId, TraceEntry, TraceResult } from "./stages.js";
 import type { GateTimings, LaunchTimings } from "./timings.js";
-import { sleepSync } from "./herdr-adapter.js";
+import { sleepSync } from "./command-exec.js";
+import { pickFailureDiagnostics } from "./multiplexer-port.js";
 import { inputReadyGate } from "./sender.js";
 import { DEFAULT_SESSION_TIMINGS } from "./timings.js";
 
-export type HerdrPort = HerdrLaunchPort & HerdrSendPort;
 export type LaunchReadinessResult =
   | {
       ok: true;
-      pane: string;
       elapsedMs: number;
       trace: TraceEntry[];
     }
-  | {
+  | ({
       ok: false;
       kind: "agent-vanished" | "launch-timeout" | "untrusted-workspace";
       stage: StageId;
       trace: TraceEntry[];
       timeoutMs?: number;
-      paneTail?: string;
-      detection?: ScreenDetection | null;
-    };
-export type LauncherStartResult =
-  | Extract<
-      AgentStartResult,
-      {
-        ok: true;
-      }
-    >
-  | (Extract<
-      AgentStartResult,
-      {
-        ok: false;
-      }
-    > & {
-      paneTail: string;
-    });
-export type ShellGateResult =
+      visibleScreen?: string;
+    } & Partial<FailureDiagnostics>);
+export type LaunchedTarget = {
+  ok: true;
+  port: MultiplexerPort;
+  target: string;
+  destination: LaunchDestinationKeys;
+  vanishedBeforeTypingMessage: string;
+};
+export type LaunchDestinationKeys =
   | {
-      ok: true;
-      probeCount: number;
-      elapsedMs: number;
+      agentName: string;
+      pane: string;
+      block?: never;
     }
   | {
-      ok: false;
-      reason: "timeout" | "probe-unavailable";
-      probeCount: number;
-      elapsedMs: number;
-      paneTail: string;
+      block: string;
+      agentName?: never;
+      pane?: never;
     };
-const PROBE_MARKER_PREFIX = "h2cv-shell-ready-";
-const PROBE_TYPED_PREFIX = "echo h2cv''-shell-ready-";
-let probeSeq = 0;
-function probeNonce(): string {
-  return `${process.pid.toString(36)}-${(++probeSeq).toString(36)}-${Date.now().toString(36)}`;
+export type LaunchFailure = {
+  error: ErrorCode;
+  stage: StageId;
+} & Record<string, unknown>;
+export type LaunchFailureResult = {
+  ok: false;
+  failure: LaunchFailure;
+};
+export function launchFailure(
+  error: ErrorCode,
+  stage: StageId,
+  rest: Record<string, unknown>,
+): LaunchFailureResult {
+  return { ok: false, failure: { error, stage, ...rest } };
 }
 export type AgentLauncherOptions = {
   timings?: Partial<LaunchTimings & GateTimings>;
@@ -68,60 +63,12 @@ export type AgentLauncherOptions = {
 export class AgentLauncher {
   private readonly timings: LaunchTimings & GateTimings;
   constructor(
-    private readonly herdr: HerdrPort,
+    private readonly port: MultiplexerPort,
     opts: AgentLauncherOptions = {},
   ) {
     this.timings = { ...DEFAULT_SESSION_TIMINGS, ...opts.timings };
   }
-  createTab(label: string, cwd: string): TabCreateResult {
-    return this.herdr.tabCreate(label, cwd);
-  }
-  waitShellReady(paneId: string): ShellGateResult {
-    const startedAt = Date.now();
-    const deadline = startedAt + this.timings.shellReadyTimeoutMs;
-    const nonce = probeNonce();
-    const fail = (
-      reason: "timeout" | "probe-unavailable",
-      probes: number,
-    ): ShellGateResult => ({
-      ok: false,
-      reason,
-      probeCount: probes,
-      elapsedMs: Date.now() - startedAt,
-      paneTail: this.herdr.paneReadTail(paneId),
-    });
-    for (let probes = 1; ; probes++) {
-      this.herdr.paneRun(paneId, `${PROBE_TYPED_PREFIX}${nonce}`);
-      const remaining = deadline - Date.now();
-      const waited =
-        remaining > 0
-          ? this.herdr.paneWaitOutput(
-              paneId,
-              `${PROBE_MARKER_PREFIX}${nonce}`,
-              Math.min(this.timings.shellProbeWaitMs, remaining),
-            )
-          : "timeout";
-      if (waited === "matched") {
-        return {
-          ok: true,
-          probeCount: probes,
-          elapsedMs: Date.now() - startedAt,
-        };
-      }
-      if (waited === "unavailable") return fail("probe-unavailable", probes);
-      if (Date.now() >= deadline) return fail("timeout", probes);
-    }
-  }
-  start(
-    name: string,
-    paneId: string,
-    claudeArgs: string[],
-  ): LauncherStartResult {
-    const started = this.herdr.agentStart(name, paneId, claudeArgs);
-    if (started.ok) return started;
-    return { ...started, paneTail: this.herdr.paneReadTail(paneId) };
-  }
-  waitReadiness(paneId: string): LaunchReadinessResult {
+  waitReadiness(target: string): LaunchReadinessResult {
     const timeoutMs = this.timings.inputReadyTimeoutMs;
     const deadline = Date.now() + timeoutMs;
     let agentMs = 0;
@@ -142,13 +89,13 @@ export class AgentLauncher {
           stage,
           trace: preRows("timeout"),
           timeoutMs,
-          paneTail: this.herdr.readVisible(paneId),
+          visibleScreen: this.port.readVisible(target),
         };
       }
       const agentStartedAt = Date.now();
-      const agent = this.herdr.agentGet(paneId);
+      const phase = this.port.readLaunchedAgentPhase(target);
       agentMs += Date.now() - agentStartedAt;
-      if (!agent) {
+      if (phase === "gone") {
         stage = "agent";
         return {
           ok: false,
@@ -157,7 +104,7 @@ export class AgentLauncher {
           trace: preRows("gone"),
         };
       }
-      if (agent.pane_id !== paneId) {
+      if (phase === "not-reporting-yet") {
         stage = "agent";
         sleepSync(this.timings.readinessPanePollMs);
         agentMs += this.timings.readinessPanePollMs;
@@ -166,15 +113,15 @@ export class AgentLauncher {
       stage = "idle";
       const remaining = deadline - Date.now();
       const idleStartedAt = Date.now();
-      const settled = this.herdr.waitIdleOrBlocked(
-        paneId,
+      const settled = this.port.waitIdleOrBlocked(
+        target,
         Math.max(remaining, 0),
       );
       idleMs += Date.now() - idleStartedAt;
       if (settled) {
         const gate = inputReadyGate(
-          this.herdr,
-          paneId,
+          this.port,
+          target,
           deadline,
           true,
           this.timings,
@@ -193,13 +140,12 @@ export class AgentLauncher {
             stage: gate.stage,
             trace: [agentRow, ...gate.trace],
             ...(untrusted ? {} : { timeoutMs }),
-            paneTail: this.herdr.readVisible(paneId),
-            detection: gate.detection,
+            visibleScreen: this.port.readVisible(target),
+            ...pickFailureDiagnostics(gate),
           };
         }
         return {
           ok: true,
-          pane: paneId,
           elapsedMs: gate.elapsedMs,
           trace: [agentRow, ...gate.trace],
         };

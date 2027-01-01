@@ -1,0 +1,23 @@
+[0m[38;5;15m.bashrc elapsed time: 865.5ms[0m
+direnv: loading ~/worktree/you/services/myrepo-4653/myrepo/.envrc
+direnv: loading ~/worktree/you/services/myrepo-4653/.envrc
+direnv: export +AWS_PROFILE +BASHLOG_FILE +CLOUDSDK_CONFIG +CLOUDSDK_CORE_ACCOUN
+T +CLOUDSDK_CORE_PROJECT +GAR_IMAGE_TAG +GCP_DEFAULT_REGION +GCP_DOCKER_REPOS +G
+CP_PROJECT_ID +GOOGLE_CREDENTIALS +IMAGE_NAME +TF_VAR_gcp_project_id
+[0m[38;2;215;119;87m ▐[0m[38;2;215;119;87m[48;2;0;0;0m▛███▛█[3C[0m[1mClaude[1CCode[1C[0m[38;2;153;153;153mv2.1.340[0m
+[0m[38;2;215;119;87m▝▜[0m[38;2;215;119;87m[48;2;0;0;0m█████[0m[38;2;215;119;87m█▀[2C[0m[38;2;153;153;153mOpus[1C5.5[1C·[1CClaude[1CUltra[0m
+[0m[38;2;215;119;87m ▝▝[3C▝▝[3C[0m[38;2;153;153;153m~/worktree/you/services/myrepo-4653/myrepo[0m
+
+
+[0m[38;2;136;136;136m────────────────────────────────────────────────────────────────────[1Crexprobe3[1C─[0m
+❯ [0m[2mTry[1C"fix[1Ctypecheck[1Cerrors"[0m
+[0m[38;2;136;136;136m────────────────────────────────────────────────────────────────────────────────[0m
+[2C[0m[38;2;255;107;128m⏵⏵[1Cbypass[1Cpermissions[1Con[34C[0m[38;2;153;153;153m◐[1Cmedium[1C·[1C/effort[0m
+[63C[0m[38;2;255;193;7m/rc[1Cconnecting…[0m
+
+
+
+
+
+
+

@@ -1,18 +1,28 @@
+import type { HerdrPort } from "./herdr-adapter.js";
 import type { LaunchDeps, LaunchRequest } from "./launch.js";
-import type { HerdrPort } from "./launcher.js";
 import { describe, expect, it } from "vitest";
-import { fakeHerdrPort, FAST_TIMINGS, fixedBox } from "./__tests__/fakes.js";
+import {
+  fakeHerdrPort,
+  fakeRexPort,
+  FAST_TIMINGS,
+  fixedBox,
+  herdrVanishingAfterEnter,
+} from "./__tests__/fakes.js";
 import { PROBE_UNAVAILABLE_MESSAGE } from "./herdr-adapter.js";
 import { runLaunch } from "./launch.js";
-import { UNTRUSTED_WORKSPACE_MESSAGE } from "./sender.js";
+import {
+  UNTRUSTED_WORKSPACE_MESSAGE,
+  VANISHED_AFTER_ENTER_MESSAGE,
+} from "./sender.js";
 
 const REQ: LaunchRequest = {
+  multiplexer: "herdr",
   cwd: "/wt/owner/repo/2063",
   agentName: "repo-2063",
   prompt: "/my-skill run the tests",
 };
 function deps(herdr: HerdrPort = fakeHerdrPort()): LaunchDeps {
-  return { herdr, timings: FAST_TIMINGS };
+  return { herdr, rex: fakeRexPort(), timings: FAST_TIMINGS };
 }
 function idleUntil(nth: number): Partial<HerdrPort> {
   let calls = 0;
@@ -93,9 +103,9 @@ describe("runLaunch", () => {
       const r = runLaunch(NO_NAME, deps(herdr));
       expect(r).toMatchObject({
         ok: true,
-        value: { agentName: "h2cv-w1-p1", pane: "w1:p1" },
+        value: { agentName: "claudepp-w1-p1", pane: "w1:p1" },
       });
-      expect(started).toEqual(["h2cv-w1-p1"]);
+      expect(started).toEqual(["claudepp-w1-p1"]);
     });
     it("tab の label は cwd の basename になる (名前が無くても tab を見分けられる)", () => {
       const seen: string[] = [];
@@ -121,12 +131,15 @@ describe("runLaunch", () => {
           pane_id: "w9:p2K",
         }),
       });
-      const r = runLaunch({ paneId: "w9:p2K", prompt: "" }, deps(herdr));
+      const r = runLaunch(
+        { multiplexer: "herdr", paneId: "w9:p2K", prompt: "" },
+        deps(herdr),
+      );
       expect(r).toMatchObject({
         ok: true,
-        value: { agentName: "h2cv-w9-p2k" },
+        value: { agentName: "claudepp-w9-p2k" },
       });
-      expect(started).toEqual(["h2cv-w9-p2k"]);
+      expect(started).toEqual(["claudepp-w9-p2k"]);
     });
   });
   it("起動 argv は 1 本も足さず、claudeArgv をそのまま素通しする", () => {
@@ -146,7 +159,7 @@ describe("runLaunch", () => {
   it("server が居なければ何も起こさず server-down", () => {
     const started: string[] = [];
     const herdr = fakeHerdrPort({
-      probeServer: () => "down",
+      probeServer: () => ({ status: "down", stderr: "no socket" }),
       tabCreate: (label) => {
         started.push(label);
         return { ok: true, tabId: "t1", paneId: "w1:p1" };
@@ -157,6 +170,8 @@ describe("runLaunch", () => {
       failure: {
         error: "server-down",
         message: expect.stringContaining("herdr server"),
+        stderr: "no socket",
+        trace: [expect.objectContaining({ stage: "probe", result: "failed" })],
       },
     });
     expect(started).toEqual([]);
@@ -164,7 +179,7 @@ describe("runLaunch", () => {
   it("server が非互換なら server-protocol-mismatch (server-down に畳まない)", () => {
     const started: string[] = [];
     const herdr = fakeHerdrPort({
-      probeServer: () => "protocol-mismatch",
+      probeServer: () => ({ status: "protocol-mismatch", stderr: "mismatch" }),
       tabCreate: (label) => {
         started.push(label);
         return { ok: true, tabId: "t1", paneId: "w1:p1" };
@@ -210,7 +225,7 @@ describe("runLaunch", () => {
         error: "start-failed",
         agentName: "repo-2063",
         stderr: expect.stringContaining("shell-not-ready"),
-        paneTail: "$ ",
+        visibleScreen: "$ ",
       },
     });
     if (r.ok) throw new Error("expected not ok");
@@ -240,7 +255,7 @@ describe("runLaunch", () => {
         probeCount: 1,
         stderr: expect.stringContaining("shell-probe-unavailable"),
         message: PROBE_UNAVAILABLE_MESSAGE,
-        paneTail: "usage: herdr pane <COMMAND>",
+        visibleScreen: "usage: herdr pane <COMMAND>",
       },
     });
     expect(typed).toHaveLength(1);
@@ -347,7 +362,7 @@ describe("runLaunch", () => {
     expect(r.failure["trace"]).toContainEqual({
       stage: "start",
       ms: expect.any(Number),
-      result: "timeout",
+      result: "failed",
       busyRetries: 5,
     });
   });
@@ -373,7 +388,7 @@ describe("runLaunch", () => {
         error: "start-failed",
         stage: "start",
         stderr: "boom",
-        paneTail: "Quick safety check",
+        visibleScreen: "Quick safety check",
       },
     });
   });
@@ -385,6 +400,7 @@ describe("runLaunch", () => {
         error: "agent-vanished",
         stage: "agent",
         agentName: "repo-2063",
+        pane: "w1:p1",
       },
     });
   });
@@ -401,6 +417,7 @@ describe("runLaunch", () => {
       failure: {
         error: "launch-timeout",
         agentName: "repo-2063",
+        pane: "w1:p1",
         stage: "idle",
       },
     });
@@ -450,8 +467,21 @@ describe("runLaunch", () => {
       failure: { error: "agent-vanished", pane: "w1:p1" },
     });
   });
+  it("Enter の後に宛先が消えたら agent-vanished-after-enter で、受理の可能性を案内する", () => {
+    const herdr = fakeHerdrPort(herdrVanishingAfterEnter());
+    expect(runLaunch(REQ, deps(herdr))).toMatchObject({
+      ok: false,
+      failure: {
+        error: "agent-vanished-after-enter",
+        stage: "alive",
+        pane: "w1:p1",
+        message: VANISHED_AFTER_ENTER_MESSAGE,
+      },
+    });
+  });
   describe("--pane (既存 pane 経路)", () => {
     const PANE_REQ: LaunchRequest = {
+      multiplexer: "herdr",
       paneId: "w9:p3",
       agentName: "repo-2334",
       prompt: "/my-skill run the tests",
@@ -461,7 +491,7 @@ describe("runLaunch", () => {
       const herdr = fakeHerdrPort({
         probeServer: () => {
           probed.push(1);
-          return "up";
+          return { status: "up", stderr: "" };
         },
         tabCreate: () => ({ ok: false, stderr: "呼ばれてはいけない" }),
         agentGet: () => ({
@@ -478,7 +508,7 @@ describe("runLaunch", () => {
     });
     it("server が居なければ pane 経路でも即座に server-down", () => {
       const herdr = fakeHerdrPort({
-        probeServer: () => "down",
+        probeServer: () => ({ status: "down", stderr: "no socket" }),
         agentStart: () => ({
           ok: false,
           stderr: "呼ばれてはいけない",
